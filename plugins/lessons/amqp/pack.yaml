@@ -1,0 +1,15 @@
+id: amqp
+title: AMQP from zero
+description: >
+  The model every RabbitMQ conversation assumes: exchanges, bindings and
+  queues; acks, prefetch and redelivery; publishing with confirms. Every
+  lesson runs your Python against a real three-node cluster and checks what
+  the broker actually did.
+order: 10
+icon: route
+modules:
+  - id: model
+    title: Exchanges, bindings and queues
+    description: Why a publisher never names a queue, and how a message finds its way.
+    assumes: [Python basics]
+    lessons: [first-message]

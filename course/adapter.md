@@ -52,7 +52,7 @@ OpenTelemetry parts replaced by the broker-facing pieces described here.
 | messages | `queue`, `where: {body, properties, headers, death_reason}`, `count` | messages drained from the queue match | "The DLQ holds 0 messages; 3 were rejected." |
 | sequence | `source: queue|ledger`, `field`, `expect: {from, to}`, `lost`, `duplicates`, `order_by` | every expected sequence number seen within the loss and duplicate limits | "Lost 37 of 500 (first missing: 214). Duplicates: 0." |
 | stats | `published`, `confirmed`, `delivered`, `redelivered`, `acked`, `unroutable_dropped`, `returned` (each a count or range) | the run's vhost counters are in range | "16,200 redeliveries in this run; at most 10 allowed." |
-| events | `type` (e.g. `connection.created`), `count`, `where` | the number of matching broker events is in range | "Your code opened 200 connections; expected at most 1." |
+| events | `event` (e.g. `connection.created`), `count`, `where` | the number of matching broker events is in range | "Your code opened 200 connections; expected at most 1." |
 | ledger | `applied: {each_once, ids, count}`, `attempts: {max, min_delay_ms}`, `order_by_key` | the side-effect log satisfies the conditions | "`ord-17` was applied twice (at 1.2 s and 3.4 s)." |
 | node | `node`, `running`, `members`, `alarms`, `memory_limit`, `fd_limit`, `version`, `feature_flags: all_enabled` | node state matches | "rmq4 is running but is not a member of the cluster; it reports its own one-node cluster." |
 | probe | `failures: {max}`, `unavailable_s: {max}` | the lab's availability probe, running during the task, stayed within limits | "The probe could not publish to `orders.eu` for 34 s while `rmq2` restarted." |

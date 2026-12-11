@@ -1,0 +1,16 @@
+# Pinned so every learner gets the same client behaviour. Bump together.
+fastapi==0.165.0
+uvicorn[standard]==0.54.0
+httpx==0.29.0
+PyYAML==6.0.4
+requests==2.34.2
+# The AMQP client learners write against, and the lab uses for events and probes.
+pika==1.5.1
+# The controller drives the cluster's containers (faults, rabbitmqctl, sandboxes).
+docker==7.1.0
+psycopg[binary]==3.3.9
+psycopg-pool==3.3.3
+prometheus-client==0.23.1
+# Editor completions, signature help and hover docs (static analysis, offline).
+jedi==0.20.1
+parso==0.8.7
