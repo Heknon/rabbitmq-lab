@@ -85,7 +85,7 @@ def main() -> int:
         fault_i = next(i for i, s in enumerate(timeline) if s.get("fault"))
         for step in timeline[:fault_i]:
             apply(step)
-        time.sleep(20)
+        time.sleep(max(20.0, float(timeline[fault_i].get("after", 0))))
         apply(timeline[fault_i])
         for step in timeline[fault_i + 1:]:
             time.sleep(float(step.get("after", 0)))
