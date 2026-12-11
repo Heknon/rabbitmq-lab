@@ -175,14 +175,52 @@ def set_ha(pattern: str) -> None:
     })
 
 
+def _ok(r: requests.Response, what: str) -> None:
+    if r.status_code >= 400:
+        raise RuntimeError(f"{what}: HTTP {r.status_code} {r.text[:200]}")
+
+
 def recreate_queue(q: str) -> None:
+    _ok(mgmt("DELETE", f"/queues/{VHOST}/{q}"), f"delete {q}")
+    _ok(mgmt("PUT", f"/queues/{VHOST}/{q}", {"durable": True, "node": f"rabbit@{CONSUMERS[q]}"}), f"declare {q}")
+    _ok(mgmt("POST", f"/bindings/{VHOST}/e/orders/q/{q}", {"routing_key": BINDINGS[q]}), f"bind {q}")
+    log.info("recreated queue %s", q)
+
+
+def wait_for_cluster(timeout_s: float = 180) -> bool:
+    """True once every node is running (a reset may still be starting one)."""
+    end = time.time() + timeout_s
+    while time.time() < end:
+        try:
+            nodes = mgmt("GET", "/nodes").json()
+            if len(nodes) >= 3 and all(n.get("running") for n in nodes):
+                return True
+        except Exception:
+            pass
+        time.sleep(2)
+    return False
+
+
+def after_reset(recreate: list[str]) -> None:
+    """Orders role, in the background: once the cluster is whole, start afresh any queue the
+    drill left unmirrored, re-declare the topology (so nothing a drill deleted stays gone),
+    then move leaders home."""
+    if not wait_for_cluster():
+        log.warning("cluster not whole after reset; skipping queue repair")
+        return
+    for q in recreate:
+        for attempt in range(5):
+            try:
+                recreate_queue(q)
+                break
+            except Exception as e:
+                log.warning("could not recreate %s (attempt %d): %s", q, attempt + 1, e)
+                time.sleep(3)
     try:
-        mgmt("DELETE", f"/queues/{VHOST}/{q}")
-        mgmt("PUT", f"/queues/{VHOST}/{q}", {"durable": True, "node": f"rabbit@{CONSUMERS[q]}"})
-        mgmt("POST", f"/bindings/{VHOST}/e/orders/q/{q}", {"routing_key": BINDINGS[q]})
-        log.info("recreated queue %s", q)
+        ensure_topology()
     except Exception as e:
-        log.warning("could not recreate %s: %s", q, e)
+        log.warning("ensure_topology after reset failed: %s", e)
+    restore_leaders()
 
 
 def restore_leaders() -> None:
@@ -407,11 +445,11 @@ def chaos(body: dict) -> dict:
             # node restart. On 3.13.7 such a recovered classic queue stops setting
             # `redelivered` on requeue (course/evidence/redelivered_after_recovery.out),
             # which would break the next drill's evidence: start them afresh.
-            for q in CONSUMERS:
-                if not re.search(had_ha, q):
-                    recreate_queue(q)
+            recreate = [q for q in CONSUMERS if not re.search(had_ha, q)]
+        else:
+            recreate = []
         if ROLE == "orders":
-            threading.Thread(target=restore_leaders, daemon=True).start()
+            threading.Thread(target=after_reset, args=(recreate,), daemon=True).start()
         return stats()
     for k, v in body.items():
         if k in DEFAULT_CHAOS:
