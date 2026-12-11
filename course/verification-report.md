@@ -15,7 +15,7 @@
 | Lessons | `python3 scripts/test_lessons.py` | 64/64 non-drill lessons pass (28 code, 1 config, 20 task, 6 query, 9 quiz); 49/49 starters and fresh workspaces fail at least one check |
 | Quiz facts | `check_sources.py` plus the quiz answer keys in `test_lessons.py` | 9/9 quiz answer keys accepted; every lesson cites its sources, facts measured in this lab are in `course/evidence/` |
 | Incidents | `python3 scripts/test_incidents.py` | 8/8 evidence during fault, 8/8 fail when healthy, every listed wrong answer rejected |
-| Experiments | `python3 scripts/test_experiments.py` | 12/12 ran to the end with samples in every phase; 8/8 outcomes as expected; every ratio landed inside one option |
+| Experiments | `python3 scripts/test_experiments.py` | 12/12 ran to the end with samples in every phase; 8/8 outcomes as expected; every ratio landed inside one option (node-fault experiments rerun after the reset fix) |
 | Platform tests | `cd server && python -m pytest -q tests` | 22 passed |
 | Packaging | `docker compose build lab && docker compose up -d` | PASS (image `rabbitmq-lab:local`, web built with bun, `bunx tsc --noEmit` clean) |
 | Air gap | not run | see Not verified |
@@ -110,17 +110,17 @@ Each drill was applied directly by `scripts/test_incidents.py`: reset, 40 orders
 
 | Experiment | Outcome | Measured |
 |---|---|---|
-| classic-queues/home-node | held | publish rate 29.9 → 33.7 → 38.3 msg/s |
+| classic-queues/home-node | held | publish rate 40.0 → 33.5 → 38.1 msg/s |
 | classic-queues/one-queue-one-core | ratio: same | 4 queues vs 1: 0.97× (CPU-bound on this 4-core host; the explanation now says so) |
 | classic-queues/failover | held | 40.0 msg/s throughout |
-| classic-queues/promotion | rejected | 18.0 → 3.0 → 0.0 (unsynchronised mirror not promoted) |
-| classic-queues/mirroring-cost | ratio: some, lower | `exactly 2` 0.55× of unmirrored; `all` 0.82× of `exactly 2` |
-| operations/partitions | rejected | publishing on rmq1 stopped for about 60 s until rmq3 was declared down (the lesson now teaches this) |
+| classic-queues/promotion | rejected | billing 17.9 → 3.0 → 40.5 orders/s (unsynchronised mirror not promoted; recovers when rmq2 returns) |
+| classic-queues/mirroring-cost | ratio: some, lower | `exactly 2` 0.58× of unmirrored; `all` 0.81× of `exactly 2` (two runs: 0.55/0.82 and 0.58/0.81) |
+| operations/partitions | rejected | 40 → 17.0 → 40 msg/s: publishing on rmq1 stopped for about 60 s until rmq3 was declared down (the lesson now teaches this) |
 | operations/memory-alarm | rejected | 40 → 14.3 msg/s |
 | operations/disk-alarm | rejected | 40 → 14.5 msg/s |
 | observing/scrape-cost | ratio: lots | scrape time 29.7× with many queues |
 | scale/credit-flow | rejected | as expected |
-| scale/message-size | ratio: fifth | 100 KB vs 1 KB messages: 0.20× messages/s (bands moved off 0.2) |
+| scale/message-size | ratio: fifth | 100 KB vs 1 KB messages: 0.20× and 0.19× messages/s in two runs (bands moved off 0.2) |
 | scale/backlog-headroom | held | as expected |
 
 ## Failures found and fixed
@@ -139,6 +139,7 @@ Each drill was applied directly by `scripts/test_incidents.py`: reset, 40 orders
 | operations/rolling-upgrade | no way to change a node's image | `lab upgrade <node> <image>` in sandboxes (3.x management images only) |
 | observing/dashboard, observing/alerts: "nothing to do" | backend checks are graded by Verify, which the harness didn't call | harness builds the objects in Grafana, verifies, deletes them |
 | observing/silent-drops | harness ran the query without the lesson's scenario | harness applies the scenario and waits for the rate window |
+| pipeline queues deleted between experiments | the reset recreated unmirrored queues while the previous experiment's stopped node was still down; the re-declare on that node failed and the error was ignored, so `shipping` and later `billing` stayed deleted (it also made partitions flip between held and rejected) | reset waits until all three nodes run, checks every management response with retries, re-declares the whole topology, then moves leaders home; the four node-fault experiments and the incident suite were rerun afterwards |
 | sandboxes leaking | no expiry; delete failed on attached networks and left volumes | reaper every 120 s (idle 20 min, orphaned 10 min); delete reloads, disconnects, removes network and volumes |
 | firehose tracer dropped | `close_connections` closed the lab's own connection | skips the lab user |
 | console check crashed with no hits | indexed `hits[-1]` | guarded |
