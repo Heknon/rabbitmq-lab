@@ -21,6 +21,7 @@ import json
 import logging
 import os
 import random
+import re
 import sys
 import threading
 import time
@@ -172,6 +173,16 @@ def set_ha(pattern: str) -> None:
         "pattern": pattern, "apply-to": "queues", "priority": 0,
         "definition": {"ha-mode": "exactly", "ha-params": 2, "ha-sync-mode": "automatic", "dead-letter-exchange": "orders.dlx"},
     })
+
+
+def recreate_queue(q: str) -> None:
+    try:
+        mgmt("DELETE", f"/queues/{VHOST}/{q}")
+        mgmt("PUT", f"/queues/{VHOST}/{q}", {"durable": True, "node": f"rabbit@{CONSUMERS[q]}"})
+        mgmt("POST", f"/bindings/{VHOST}/e/orders/q/{q}", {"routing_key": BINDINGS[q]})
+        log.info("recreated queue %s", q)
+    except Exception as e:
+        log.warning("could not recreate %s: %s", q, e)
 
 
 def restore_leaders() -> None:
@@ -392,6 +403,13 @@ def chaos(body: dict) -> dict:
             rebind(None)
         if had_ha and ROLE == "orders":
             set_ha(HA_PATTERN)
+            # Queues the drill left unmirrored may have lost transient messages in a
+            # node restart. On 3.13.7 such a recovered classic queue stops setting
+            # `redelivered` on requeue (course/evidence/redelivered_after_recovery.out),
+            # which would break the next drill's evidence: start them afresh.
+            for q in CONSUMERS:
+                if not re.search(had_ha, q):
+                    recreate_queue(q)
         if ROLE == "orders":
             threading.Thread(target=restore_leaders, daemon=True).start()
         return stats()

@@ -13,10 +13,16 @@ incident:
     load: 40
     set:
       orders: {transient: true, ha_pattern: "^(shipping|email|reporting)$"}
-  - at: {min: 150, max: 420}
+  # Billing's consumers pause for a deploy, so its queue holds a minute of orders
+  # when the patch reboot hits rmq2.
+  - at: {min: 90, max: 360}
+    set:
+      billing: {stopped: true}
+  - after: 60
     fault: true
     set:
       cluster: {node_restart: rmq2}
+      billing: {stopped: false}
   - after: 30
     resolved: true
 hints:
@@ -72,7 +78,8 @@ sources:
 ---
 
 **#orders, 08:05**: *"after last night's patching of rmq2, finance says some
-orders never reached billing."*
+orders never reached billing."* Billing shipped a deploy around the same time;
+its consumers were paused for about a minute.
 
 ## Your job
 

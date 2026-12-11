@@ -6,7 +6,7 @@ minutes: 10
 sources:
 - "cmd:rabbitmqctl list_feature_flags"
 - "cmd:rabbitmqctl enable_feature_flag all"
-- "target/plugins/rabbit-3.13.7/src/rabbit_core_ff.erl"
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_core_ff.beam"
 concepts: [feature-flags, upgrade-path]
 assumes: [Joining and leaving a cluster]
 workspace:

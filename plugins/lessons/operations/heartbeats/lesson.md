@@ -4,8 +4,8 @@ summary: A handler that blocks for longer than the heartbeat timeout gets its co
 kind: code
 minutes: 12
 sources:
-- "target/plugins/rabbit_common-3.13.7/src/rabbit_heartbeat.erl"
-- "lib:pika-1.5.1/pika/adapters/blocking_connection.py#add_callback_threadsafe"
+- "target/plugins/rabbit_common-3.13.7/ebin/rabbit_heartbeat.beam"
+- "doc:pika 1.5.1 BlockingConnection.add_callback_threadsafe"
 concepts: [heartbeats]
 assumes: [Manual acks survive a crash]
 runtime: {timeout: 120}
