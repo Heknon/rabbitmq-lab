@@ -7,7 +7,7 @@ import { useAsync, useHotkey } from "../lib/hooks";
 import { lessonState, progress, useProgress } from "../lib/progress";
 import CodeWorkbench from "../components/CodeWorkbench";
 import QueryWorkbench from "../components/QueryWorkbench";
-import { QuizWorkbench, ToolLinks } from "../components/QuizWorkbench";
+import { QuizWorkbench, TaskWorkbench, ToolLinks } from "../components/QuizWorkbench";
 import ConsoleWorkbench from "../components/ConsoleWorkbench";
 import ActivityPanel from "../components/ActivityPanel";
 import Markdown from "../components/Markdown";
@@ -233,7 +233,8 @@ export default function LessonPage() {
       // Incidents you investigate from the command line get a console under the questions.
       workbench = l.console ? <Split id="incident-v" vertical initial={0.55} min={0.25} max={0.85} first={quiz} second={<ConsoleWorkbench lesson={l} onChecks={() => undefined} />} /> : quiz;
     }
-    else if (l.kind === "task") workbench = <ConsoleWorkbench lesson={l} onChecks={onChecks} />;
+    // A task with a workspace is done in the console; one without (e.g. in Grafana) is verified.
+    else if (l.kind === "task") workbench = l.workspace ? <ConsoleWorkbench lesson={l} onChecks={onChecks} /> : <TaskWorkbench lesson={l} onChecks={onChecks} />;
   }
 
   return (

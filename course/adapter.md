@@ -45,7 +45,7 @@ OpenTelemetry parts replaced by the broker-facing pieces described here.
 
 | Type | Parameters | Passes when | Failure message example |
 |---|---|---|---|
-| queue | `where: {name, durable, exclusive, auto_delete, arguments, arguments_absent, policy, effective, node, storage_version, messages, ready, unacked, persistent, consumers, synced_mirrors}`, `count` | enough queues in the run's vhost match | "No queue named `billing`. Queues in run-ab12: `biling`. Did you mean `biling`?" |
+| queue | `where: {name, durable, exclusive, auto_delete, arguments, arguments_absent, policy, effective, node, storage_version, messages, ready, unacked, persistent, consumers, mirrors, synced_mirrors, mirror_count, synced_mirror_count, unsynced_mirror_count}`, `count` | enough queues in the run's vhost match | "No queue named `billing`. Queues in run-ab12: `biling`. Did you mean `biling`?" |
 | exchange | `where: {name, type, durable, arguments}`, `count` | a matching exchange exists | "Exchange `orders` is `direct`, expected `topic`." |
 | binding | `where: {source, destination, routing_key, arguments}`, `count` | enough bindings match | "`orders` → `email` is bound with `order.created`, so `order.created.eu` won't match." |
 | policy | `where: {name, pattern, apply_to, definition}`, `applies_to: [queue names]`, `not_applies_to` | a matching policy exists and is the effective one on those queues | "Policy `limits` exists but `billing` is governed by `old` (priority 5)." |
@@ -55,12 +55,20 @@ OpenTelemetry parts replaced by the broker-facing pieces described here.
 | events | `event` (e.g. `connection.created`), `count`, `where` | the number of matching broker events is in range | "Your code opened 200 connections; expected at most 1." |
 | ledger | `applied: {each_once, ids, count}`, `attempts: {max, min_delay_ms}`, `order_by_key` | the side-effect log satisfies the conditions | "`ord-17` was applied twice (at 1.2 s and 3.4 s)." |
 | node | `node`, `running`, `members`, `alarms`, `memory_limit`, `fd_limit`, `version`, `feature_flags: all_enabled` | node state matches | "rmq4 is running but is not a member of the cluster; it reports its own one-node cluster." |
+| spread | `where` (as queue), `by` (default `node`), `max_share` | no group holds more than `max_share` of the matching queues | "`rmq1` has 6 of 6 queues (rmq1: 6)." |
+| disjoint | `queues: [names]`, `field` (default `routing_key`) | no value of the field appears in two of the queues (drained messages) | "The same routing_key landed in more than one queue: `customer-7` in both `orders.1` and `orders.3`." |
+| peak | `connections`, `channels`, `consumers`, or `queue` with `messages`/`ready`/`unacked`/`consumers` (each a count or range) | the highest value the lab saw while polling every second during the run is in range | "Up to 200 messages were unacked on `jobs` at once; at most 10 expected." |
+| access | `user`, `password`, `actions: [{publish|consume|declare_queue|declare_exchange|bind|connect: name, expect: ok|denied}]` | the lab performs each action as that user in the workspace vhost and gets the expected result | "Publishing to `audit` as `ws-1.app` succeeded; it should be denied." |
+| console | `regex`, `count`, `succeeded` (default true), `before` (a regex that must not have run first), `output_regex` | commands the learner ran in the console match | "You ran `sync_queue` before `list_queues`. Look before you act." |
 | probe | `failures: {max}`, `unavailable_s: {max}` | the lab's availability probe, running during the task, stayed within limits | "The probe could not publish to `orders.eu` for 34 s while `rmq2` restarted." |
 | output | `contains`, `regex` | the run printed it | "Expected the nacked ids on stdout; saw none." |
 | exit | none | exit code 0 | "The program exited with 1: ChannelClosedByBroker (406 ...)." |
 | query | as in Signal Lab: `reference`, `must_include`, `must_match`, `mistakes`, `expect`, `tolerance` | the learner's MetricsQL matches the reference at the same instant | "Your query returns 3 series; the expected answer has 1." |
 | backend | `verify: grafana_dashboard | grafana_alert_rule`, Grafana parameters | Grafana has the object | "No alert rule whose expression mentions `unroutable`." |
 | quiz, outcome, time | Signal Lab's question kinds | answer key, experiment outcome, recorded fault start | "Too early. Look for where the line first leaves its usual band." |
+| ratio (question) | `numerator: [from_s, to_s]`, `denominator: [from_s, to_s]` (seconds from the experiment's start), `options` with `min`/`max` | the option whose range holds this run's mean(numerator window) / mean(denominator window) | "This run measured 1.42× (16200 vs 11400). Compare the two plateaus." |
+
+Experiments may also set `baseline_set` (applied at start), `steps: [{at: s, set: {...}}]` (timed changes) and `recovery_set`; incident timelines accept `after: s` (relative to the step before, whose time may be random). Config lessons boot a one-node sandbox with the learner's file and read `rabbitmq-diagnostics status` into the node check (dotted keys such as `vm_memory_high_watermark_setting.relative`). Workspace setups accept `after_publish` (topology applied after the preloaded messages, e.g. a mirroring policy that must find full queues). The console also runs `perf-test <flags>` against the workspace vhost (at most 60 s).
 
 ## Scenario
 
@@ -71,25 +79,25 @@ OpenTelemetry parts replaced by the broker-facing pieces described here.
 
 ## Fault catalogue
 
-| Fault | Parameters | Injected by | Removed by | Time limit | Evidence |
-|---|---|---|---|---|---|
-| `poison_message` | `poison_rate` (share of orders that are malformed for billing) | `POST billing/_chaos` and `orders/_chaos` | `{"reset": true}` | fault TTL | `metric:rabbitmq_global_messages_redelivered_total` |
-| `consumer_requeue_on_error` | `requeue_on_error: true` | `POST billing/_chaos` | `{"reset": true}` | fault TTL | redelivered ≈ delivered |
-| `consumer_slow_ms` | `slow_ms` per consumer service | `POST <consumer>/_chaos` | `{"reset": true}` | fault TTL | `metric:rabbitmq_queue_messages_ready` rising |
-| `memory_limit_low` | `memory_watermark: {rmq3: 0.0001}` (or an absolute limit) | `POST cluster/_chaos` → `rabbitmqctl set_vm_memory_high_watermark` on the node | reset restores 0.6 | fault TTL | `metric:rabbitmq_alarms_memory_used_watermark` |
-| `disk_limit_high` | `disk_free_limit: {rmq2: "100GB"}` | `POST cluster/_chaos` → `rabbitmqctl set_disk_free_limit` | reset restores 1GB | fault TTL | `metric:rabbitmq_alarms_free_disk_space_watermark` |
-| `binding_mismatch` | `routing_key_suffix: ".v2"` on `orders` (keys become `order.created.v2.<region>`) and the `email` binding narrowed to `order.created.*` | `POST orders/_chaos` | `{"reset": true}` | fault TTL | `metric:rabbitmq_global_messages_unroutable_dropped_total` |
-| `prefetch_unlimited` | `prefetch: 0` and `slow_ms` on one `shipping` worker | `POST shipping/_chaos` | `{"reset": true}` | fault TTL | `metric:rabbitmq_queue_messages_unacked` |
-| `connection_per_publish` | `churn_rate` (connections per second) on `reporting`, pinned to `rmq1` | `POST reporting/_chaos` | `{"reset": true}` | fault TTL | `metric:rabbitmq_connections_opened_total` |
-| `node_restart` | `restart: rmq2` | `POST cluster/_chaos` → container restart | the node comes back by itself | one restart | `up{job="rabbitmq"}`, queue state |
-| `transient_publish` | `persistent: false` on `orders` and `billing` excluded from `ha-pipeline` | `POST orders/_chaos` | `{"reset": true}` | fault TTL | `metric:rabbitmq_queue_messages_persistent` |
-| `consumer_timeout_low` | `consumer_timeout_ms` on `billing` (per-queue `consumer-timeout` policy) plus `slow_ms` above it | `POST billing/_chaos` and the policy API | `{"reset": true}` | fault TTL | `metric:rabbitmq_channels_closed_total` |
-| `node_disconnect` | `disconnect: rmq3`, `for_s` | `POST cluster/_chaos` → `docker network disconnect` | reconnect after `for_s`, or reset | `for_s` (≤ 180 s) | `up{job="rabbitmq"}`, node log |
-| `node_stop` | `stop: rmq2` | `POST cluster/_chaos` → container stop | reset starts it | fault TTL | queue `state: stopped` |
-| `node_kill` | `kill: rmq2` | `POST cluster/_chaos` → container kill | reset starts it | fault TTL | queue promotion |
-| `consumers_stopped` | `stopped: true` per consumer service | `POST <consumer>/_chaos` | `{"reset": true}` | fault TTL | `metric:rabbitmq_queue_messages_ready` |
-| `publish_rate` | `rate` msg/s, `size_bytes` | `POST orders/_chaos` | `{"reset": true}` | fault TTL | `metric:rabbitmq_global_messages_received_total` |
-| `perf_test` | PerfTest flags (`queues`, `producers`, `consumers`, `size`, `rate`, `queue_args`) | `POST cluster/_chaos` → controller runs `pivotalrabbitmq/perf-test` in vhost `perf` | reset stops it | experiment duration | `metric:rabbitmq_global_messages_received_total`, PerfTest output |
+Faults are chaos keys posted to a scenario service (`POST /api/scenario/services/<id>/chaos`); `{"reset": true}` on every service (and the cluster) removes them all.
+
+| Fault | Keys | Service | Removed by | Evidence |
+|---|---|---|---|---|
+| poison loop | `poison_every: N`, `on_error: requeue` | a consumer (billing, shipping, email) | reset | `rabbitmq_channel_messages_redelivered_total` |
+| slow consumer | `slow_ms`, `ack_delay_ms`, `prefetch`, `workers`, `stopped` | a consumer | reset | `rabbitmq_detailed_queue_messages_ready` rising |
+| hoarding worker | `hoarder: true` (worker 0: prefetch 0, slow) | a consumer | reset | `rabbitmq_detailed_queue_messages_unacked` |
+| routing change | `routing_key: "order.created.v2.{region}"` (email binds `order.created.*`, the others `order.created.#`) | orders | reset | `pipeline_processed_total{role="email"}` |
+| rebinding | `binding: <key>` | a consumer | reset (restores its default binding) | bindings |
+| connection churn | `connection_per_publish: true`, `node: rmq1` | orders | reset | `rabbitmq_connections_opened_total` by node |
+| transient publishes | `transient: true`, `confirms: false` | orders | reset | `rabbitmq_queue_messages_persistent` |
+| policy gap | `ha_pattern: <regex>` (re-points `ha-pipeline`) | orders | reset (restores the pattern) | queue `policy`, mirrors |
+| publish rate | `/_load {rps}` (max 2000) | orders | reset (40/s) | `rabbitmq_global_messages_received_total` |
+| node faults | `node_stop|kill|restart|disconnect|pause|start|connect: rmqN` | cluster (controller) | reset heals: starts, reconnects, unpauses | `up{job="rabbitmq"}`, queue state |
+| memory alarm | `memory_watermark: {node, value}` | cluster | reset restores 0.6 | `rabbitmq_alarms_memory_used_watermark` |
+| disk alarm | `disk_limit: {node, value}` | cluster | reset restores 1GB | `rabbitmq_alarms_free_disk_space_watermark` |
+| consumer timeout | `consumer_timeout_ms` (every node, `application:set_env`) | cluster | reset restores 30 min | channel closes, `pipeline_duplicates_total` |
+| temporary policy | `policy: {vhost, name, pattern, definition, priority, apply_to}` | cluster | reset clears it | queue `effective_policy_definition` |
+| load generator | `perf_test: {args, seconds}` (PerfTest container on the cluster network) | cluster | reset removes it and its leftover `perf.*` queues | `rabbitmq_global_messages_received_total` |
 
 ## Isolation
 

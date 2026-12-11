@@ -29,3 +29,20 @@ scrape_configs:
       - source_labels: [__address__]
         regex: "([^:]+):.*"
         target_label: service
+  # Every object in every vhost, one series per queue/channel/connection: what a naive setup scrapes.
+  # Only rmq1, every 15 s, so the scrape-cost lesson can measure it.
+  - job_name: rabbitmq-per-object
+    scrape_interval: 15s
+    scrape_timeout: 14s
+    metrics_path: /metrics/per-object
+    static_configs:
+      - targets: [rmq1:15692]
+    relabel_configs:
+      - source_labels: [__address__]
+        regex: "([^:]+):.*"
+        target_label: node
+    metric_relabel_configs:
+      # Keep only the scrape's own cost (VictoriaMetrics adds scrape_* series itself); drop the per-object samples.
+      - source_labels: [__name__]
+        regex: "rabbitmq_.*"
+        action: drop

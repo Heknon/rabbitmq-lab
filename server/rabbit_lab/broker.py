@@ -194,6 +194,9 @@ def _queue(x: dict) -> dict:
         "mirrors": [n.replace("rabbit@", "") for n in x.get("slave_nodes") or []],
         "synced_mirrors": [n.replace("rabbit@", "") for n in x.get("synchronised_slave_nodes") or []],
         "consumer_utilisation": x.get("consumer_utilisation"),
+        "mirror_count": len(x.get("slave_nodes") or []),
+        "synced_mirror_count": len(x.get("synchronised_slave_nodes") or []),
+        "unsynced_mirror_count": len(x.get("slave_nodes") or []) - len(x.get("synchronised_slave_nodes") or []),
     }
 
 

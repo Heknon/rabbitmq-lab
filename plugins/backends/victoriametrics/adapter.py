@@ -122,7 +122,7 @@ class Adapter(BackendAdapter):
         r = await self.client.get(f"{self.grafana}/api/search", params={"type": "dash-db", "query": check.get("title_contains", "")}, headers=self._grafana_headers())
         if r.status_code != 200:
             return Verdict(False, f"Grafana search failed (HTTP {r.status_code}).")
-        hits = [h for h in r.json() if h.get("uid") not in check.get("ignore_uids", ["signal-shop"])]
+        hits = [h for h in r.json() if h.get("uid") not in check.get("ignore_uids", ["rabbitmq-overview"])]
         if not hits:
             return Verdict(False, f"No dashboard found{' matching “' + check['title_contains'] + '”' if check.get('title_contains') else ''}. Save your dashboard first.")
         wanted = [w.lower() for w in check.get("panel_expr_contains", [])]

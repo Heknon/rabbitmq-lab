@@ -48,7 +48,7 @@ VHOST_SCOPED = {
     "set_parameter", "clear_parameter", "set_permissions", "clear_permissions", "set_vhost_limits", "clear_vhost_limits",
     "list_queues", "list_exchanges", "list_bindings", "list_consumers", "list_policies", "list_operator_policies",
     "list_parameters", "list_permissions", "list_channels", "list_connections", "set_queue_limits",
-    "declare", "delete", "publish", "get", "purge", "list",
+    "declare", "delete", "publish", "get", "purge", "list", "sync_queue", "cancel_sync_queue",
 }
 
 
@@ -133,6 +133,9 @@ class Workspaces:
                     msgs = [m for p in setup.get("publish", []) for m in expand_messages(p)]
                     if msgs:
                         await asyncio.to_thread(bulk_publish, self.settings.amqp_host, self.settings.amqp_port, ws.vhost, ws.user, ws.password, msgs)
+                    # Topology that must come after the messages (e.g. a policy that adds mirrors to full queues).
+                    if setup.get("after_publish"):
+                        await apply_topology(self.broker, ws.vhost, setup["after_publish"])
                 elif ws.type == "sandbox":
                     if not self.controller:
                         raise RuntimeError("Sandboxes need the controller service.")
@@ -175,6 +178,9 @@ class Workspaces:
         elif kind == "lab":
             entry = await self._lab_verb(ws, argv, node, lesson)
             entry |= {"line": line, "t": started}
+        elif kind == "perf":
+            entry = await self._perf_test(ws, argv, node)
+            entry |= {"line": line, "t": started}
         else:
             if node.startswith("@"):
                 node = node[1:]
@@ -187,6 +193,32 @@ class Workspaces:
         if record:
             ws.history.append(entry)
         return entry
+
+    async def _perf_test(self, ws: Workspace, argv: list[str], node: str) -> dict:
+        """PerfTest against the learner's own vhost, as its own user. `-z` caps the run (max 60 s)."""
+        if ws.type != "vhost":
+            return {"node": node, "code": 2, "output": "perf-test runs against the shared cluster's vhost workspaces only."}
+        if any(a in ("--uri", "-h", "--uris", "-H") for a in argv):
+            return {"node": node, "code": 2, "output": "Leave out --uri: the lab points PerfTest at your vhost, as your user."}
+        seconds = 20
+        rest: list[str] = []
+        it = iter(argv)
+        for a in it:
+            if a in ("-z", "--time"):
+                try:
+                    seconds = max(5, min(int(next(it)), 60))
+                except (StopIteration, ValueError):
+                    return {"node": node, "code": 2, "output": "-z takes a number of seconds."}
+            else:
+                rest.append(a)
+        host = (node or "rmq1").lstrip("@")
+        uri = f"amqp://{quote(ws.user, safe='')}:{quote(ws.password, safe='')}@{host}:5672/{quote(ws.vhost, safe='')}"
+        try:
+            r = await self.controller.perf_test(["--uri", uri, *rest], seconds)
+        except Exception as e:
+            return {"node": node, "code": 1, "output": f"PerfTest failed to start: {e}"}
+        out = r.get("output", "")
+        return {"node": host, "code": 0 if "test stopped" in out or "sending rate avg" in out else 1, "output": out, "duration_ms": r.get("duration_ms")}
 
     def _forbidden(self, ws: Workspace, argv: list[str], lesson) -> str | None:
         if ws.type == "sandbox":

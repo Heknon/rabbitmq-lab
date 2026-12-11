@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import logging
 import os
 import shlex
@@ -53,6 +54,11 @@ class ControllerClient:
 
     async def stats(self) -> dict:
         r = await self.http.get(f"{self.url}/_stats", timeout=5)
+        r.raise_for_status()
+        return r.json()
+
+    async def sandbox_logs(self, sid: str, node: str = "sbx1", tail: int = 60) -> dict:
+        r = await self.http.get(f"{self.url}/sandbox/{sid}/logs", params={"node": node, "tail": tail}, timeout=20)
         r.raise_for_status()
         return r.json()
 
@@ -218,6 +224,29 @@ def create_controller_app():
             spec = body["disk_limit"]
             ctl(spec.get("node", "rmq1"), "set_disk_free_limit", str(spec.get("value", "1000GB")))
             faults["disk_limit"] = spec
+        if "policy" in body:
+            spec = body["policy"]
+            ctl(spec.get("node", "rmq1"), "set_policy", "-p", spec.get("vhost", "/"), "--apply-to", spec.get("apply_to", "queues"),
+                "--priority", str(spec.get("priority", 0)), spec["name"], spec["pattern"], json.dumps(spec["definition"]))
+            faults.setdefault("policies", []).append([spec.get("vhost", "/"), spec["name"]])
+        if "perf_test" in body:
+            spec = body["perf_test"]
+            for c in client.containers.list(all=True, filters={"label": "rabbitmq-lab.perf"}):
+                c.remove(force=True)
+            ref = nodes()[0]
+            ref.reload()
+            network = next(iter(ref.attrs["NetworkSettings"]["Networks"]))
+            args = [a for a in spec.get("args", []) if a not in ("-z", "--time")]
+            client.containers.run(perf_image, [*args, "-z", str(max(5, min(int(spec.get("seconds", 60)), 900)))], network=network, detach=True,
+                                  mem_limit="768m", labels={"rabbitmq-lab.perf": "1", "rabbitmq-lab.project": project})
+            faults["perf_test"] = spec
+        if "many_queues" in body:
+            # Thousands of idle queues in a throwaway vhost, declared in one call on rmq1.
+            n = max(1, min(int(body["many_queues"].get("count", 5000)), 20000))
+            ctl("rmq1", "add_vhost", "lab-many")
+            run_exec(container("rmq1"), ["rabbitmqctl", "eval",
+                f'[rabbit_amqqueue:declare(rabbit_misc:r(<<"lab-many">>, queue, list_to_binary("q." ++ integer_to_list(N))), true, false, [], none, <<"lab">>) || N <- lists:seq(1, {n})], ok.'], 300)
+            faults["many_queues"] = n
         if "consumer_timeout_ms" in body:
             for c in nodes():
                 run_exec(c, ["rabbitmqctl", "eval", f"application:set_env(rabbit, consumer_timeout, {int(body['consumer_timeout_ms'])})."])
@@ -245,6 +274,23 @@ def create_controller_app():
                 run_exec(c, ["rabbitmqctl", "set_disk_free_limit", "1GB"])
             if "consumer_timeout_ms" in faults:
                 run_exec(c, ["rabbitmqctl", "eval", "application:set_env(rabbit, consumer_timeout, 1800000)."])
+        for c in client.containers.list(all=True, filters={"label": "rabbitmq-lab.perf"}):
+            try:
+                c.remove(force=True)
+            except Exception:
+                pass
+        if "perf_test" in faults:  # queues PerfTest left behind (no consumer ever attached, so no auto-delete)
+            r = ctl("rmq1", "list_queues", "-p", "/", "name", "--no-table-headers", "-q")
+            for qn in r.get("output", "").split():
+                if qn.startswith("perf."):
+                    ctl("rmq1", "delete_queue", "-p", "/", qn)
+        if "many_queues" in faults:
+            run_exec(container("rmq1"), ["rabbitmqctl", "delete_vhost", "lab-many"], 300)
+        for vhost, name in faults.get("policies", []):
+            try:
+                ctl("rmq1", "clear_policy", "-p", vhost, name)
+            except Exception:
+                pass
         faults.clear()
 
     # ------------------------------------------------------------ PerfTest
@@ -323,6 +369,11 @@ def create_controller_app():
             n.remove()
         return {"id": sid, "deleted": True}
 
+    @app.get("/sandbox/{sid}/logs")
+    def sandbox_logs(sid: str, node: str = "sbx1", tail: int = 60) -> dict:
+        c = container(node, sid)
+        return {"node": node, "container": c.status, "logs": c.logs(tail=min(tail, 400)).decode(errors="replace")}
+
     @app.post("/sandbox/{sid}/node")
     def sandbox_node(sid: str, req: NodeRequest) -> dict:
         return node_op(req.op, req.node, sid)
@@ -340,9 +391,11 @@ def parse_console(line: str) -> tuple[str, list[str]]:
         return "empty", []
     if argv[0] == "lab":
         return "lab", argv[1:]
+    if argv[0] == "perf-test":
+        return "perf", argv[1:]
     if argv[0] in TOOLS:
         return "tool", argv
-    raise ValueError(f"`{argv[0]}` isn't available here. The console runs {', '.join(sorted(TOOLS))} on a node, and `lab stop|start|kill|restart|disconnect|connect <node>`.")
+    raise ValueError(f"`{argv[0]}` isn't available here. The console runs {', '.join(sorted(TOOLS))} on a node, `perf-test`, and `lab stop|start|kill|restart|disconnect|connect <node>`.")
 
 
 def sync(fn):

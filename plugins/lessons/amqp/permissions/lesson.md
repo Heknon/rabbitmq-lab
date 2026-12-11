@@ -3,6 +3,9 @@ title: Vhosts and permissions
 summary: Give an application user exactly the access it needs, and no more.
 kind: task
 minutes: 6
+sources:
+- "cmd:rabbitmqctl set_permissions"
+- "target/plugins/rabbit-3.13.7/priv/schema/rabbit.schema#default_vhost"
 concepts: [vhosts-permissions]
 assumes: [Your first message]
 workspace:

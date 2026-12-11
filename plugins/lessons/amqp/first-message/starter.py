@@ -7,10 +7,10 @@ params = pika.URLParameters(os.environ["AMQP_URL"])
 connection = pika.BlockingConnection(params)
 channel = connection.channel()
 
-# 1. Declare a durable queue named "hello".
+# TODO 1: Declare a durable queue named "hello".
 
-# 2. Publish ten messages to it through the default exchange.
+# TODO 2: Publish ten messages to it through the default exchange.
 
-# 3. Consume all ten, ack each one, then stop.
+# TODO 3: Consume all ten, ack each one, then stop.
 
 connection.close()

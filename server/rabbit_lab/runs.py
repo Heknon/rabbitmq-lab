@@ -165,6 +165,14 @@ class Lifecycle:
                 run.messages[qn] = await self.broker.drain(run.vhost, qn)
             except Exception as e:
                 log.debug("drain %s failed: %s", qn, e)
+                continue
+            # The management API's message counts can lag a second or two behind requeues and
+            # rejects; once the program has exited, the drained count is the truth.
+            if len(run.messages[qn]) < 2000:
+                for q in snap["queues"]:
+                    if q["name"] == qn and not q.get("deleted"):
+                        q["messages"] = q["ready"] = len(run.messages[qn])
+                        q["unacked"] = 0
         try:
             run.nodes = await self.broker.nodes()
         except Exception:

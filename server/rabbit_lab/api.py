@@ -206,7 +206,80 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except Exception:
             log.exception("could not save run %s", run.id)
 
+    async def drive_config(run: Run, lesson) -> None:
+        """A config lesson: boot a throwaway node with the learner's rabbitmq.conf, read what it applied."""
+        def say(text: str, stream: str = "system") -> None:
+            line = {"stream": stream, "text": text, "t": run.ms()}
+            run.output.append(line)
+            run.emit("output", line)
+
+        run.status = "running"
+        run.emit("status")
+        if not controller:
+            say("This deployment has no controller, so it can't boot a sandbox node.")
+            run.exit_code = -1
+            await finish_with_checks(run, lesson)
+            return
+        spec = dict(lesson.meta.get("sandbox") or {})
+        sid = f"cfg-{run.id[:10]}"
+        spec["config"] = run.code
+        spec["nodes"] = 1
+        t0 = time.time()
+        say("booting a sandbox node with your rabbitmq.conf ...")
+        try:
+            await controller.sandbox("POST", sid, spec)
+            status = None
+            while time.time() - t0 < float(spec.get("boot_timeout", 75)):
+                await asyncio.sleep(2)
+                state = await controller.sandbox("GET", sid)
+                if state["nodes"] and state["nodes"][0]["container"] != "running":
+                    break
+                r = await controller.exec("sbx1", ["rabbitmq-diagnostics", "-q", "status", "--formatter", "json"], sandbox=sid, timeout=15)
+                if r.get("code") == 0:
+                    try:
+                        out = r["output"]
+                        status = json.loads(out[out.index("{"):out.rindex("}") + 1])
+                        break
+                    except ValueError:
+                        pass
+            if status is None:
+                logs = await controller.sandbox_logs(sid, tail=40)
+                say(f"The node did not start (container {logs['container']}). Its last log lines:")
+                for ln in logs["logs"].splitlines()[-40:]:
+                    say(ln, "stderr")
+                run.exit_code = 1
+            else:
+                say(f"node rabbit@sbx1 up in {time.time() - t0:.0f} s; RabbitMQ {status.get('rabbitmq_version')}")
+                for cmd in lesson.meta.get("after_boot") or []:
+                    r = await controller.exec("sbx1", cmd, sandbox=sid, timeout=30)
+                    say(f"$ {' '.join(cmd)}")
+                    for ln in r.get("output", "").splitlines()[-30:]:
+                        say(ln, "stdout")
+                run.nodes = [{"name": "rabbit@sbx1", "running": True, **status}]
+                run.exit_code = 0
+        except Exception as e:
+            log.exception("config run %s failed", run.id)
+            say(f"Sandbox error: {e}")
+            run.exit_code = -1
+        finally:
+            run.duration_ms = int((time.time() - t0) * 1000)
+            try:
+                await controller.sandbox("DELETE", sid)
+            except Exception:
+                pass
+        lesson_checks = [c for c in lesson.checks() if c["type"] not in checks.DEFERRED]
+        run.checks = checks.evaluate(lesson_checks, run.broker(), {"collecting": False, "output": run.output, "exit_code": run.exit_code})
+        run.status = "done" if run.exit_code == 0 else "error"
+        run.emit("status")
+        try:
+            await db.save_run(run.user_id, run.summary() | {"code": run.code})
+        except Exception:
+            log.exception("could not save run %s", run.id)
+
     async def drive(run: Run, lesson) -> None:
+        if lesson.kind == "config":
+            await drive_config(run, lesson)
+            return
         rt = lesson.meta.get("runtime") or {}
         timeout = min(float(rt.get("timeout", settings.run_timeout)), settings.run_timeout * 2)
         run.status = "running"
@@ -618,6 +691,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 if abs(off) <= tol:
                     return {"correct": True, "explanation": q.get("explanation", f"It started at {time.strftime('%H:%M:%S', time.localtime(act.fault_started))}.")}
                 return {"correct": False, "explanation": f"Too {'late' if off > 0 else 'early'}. " + q.get("hint", "Look for where the line first leaves its usual band.")}
+            if q.get("id", f"q{i}") == req.question and q.get("kind") == "ratio":
+                # Graded against this run's own samples: mean over one window divided by mean over another.
+                act = drills.last.get(lesson.id)
+                if not act or act.status == "running":
+                    return {"correct": False, "explanation": "Run the experiment to the end first."}
+
+                def mean(w: list) -> float | None:
+                    vals = [v for t, v in act.samples if act.started + w[0] <= t / 1000 <= act.started + w[1]]
+                    return sum(vals) / len(vals) if vals else None
+                num, den = mean(q["numerator"]), mean(q["denominator"])
+                if num is None or not den:
+                    return {"correct": False, "explanation": "This run has no samples in the windows the question compares. Run it again."}
+                ratio = num / den
+                picked = str(req.answer if isinstance(req.answer, str) else req.answer[0])
+                right = next((o for o in q["options"] if float(o.get("min", float("-inf"))) <= ratio < float(o.get("max", float("inf")))), None)
+                ok = right is not None and right["id"] == picked
+                measured = f"This run measured {ratio:.2f}× ({num:.4g} vs {den:.4g})."
+                return {"correct": ok, "explanation": (q.get("explanation", "") + " " + measured).strip() if ok else measured + " " + q.get("hint", "Read the chart again.")}
             if q.get("id", f"q{i}") == req.question and q.get("kind") == "outcome":
                 act = drills.last.get(lesson.id)
                 if not act or act.status == "running":
@@ -775,7 +866,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def _reset() -> None:
         try:
             await reset_scenario()
-            await _load(2)
+            await _load(40)
         except HTTPException:
             pass
 

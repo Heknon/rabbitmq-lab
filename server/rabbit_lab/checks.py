@@ -172,6 +172,25 @@ def check_queue(check: dict, b: dict, ctx: dict) -> dict:
     return _pending(ctx, check) or _find(_snap(b).get("queues", []), check, "queue", lambda q: f"`{q['name']}`")
 
 
+def check_spread(check: dict, b: dict, ctx: dict) -> dict:
+    """Queues matching `where`, grouped by `by` (default: node): no group may hold more than `max_share`."""
+    if (p := _pending(ctx, check)):
+        return p
+    by = check.get("by", "node")
+    qs = [q for q in _snap(b).get("queues", []) if _matches(q, check.get("where", {}))[0]]
+    if not qs:
+        return result(check, FAIL, "No matching queues. " + check.get("hint", ""))
+    groups: dict[str, list[str]] = {}
+    for q in qs:
+        groups.setdefault(str(q.get(by)), []).append(q["name"])
+    worst = max(groups, key=lambda g: len(groups[g]))
+    share = len(groups[worst]) / len(qs)
+    summary = ", ".join(f"{g}: {len(v)}" for g, v in sorted(groups.items()))
+    if share > float(check.get("max_share", 0.5)):
+        return result(check, FAIL, f"`{worst}` has {len(groups[worst])} of {len(qs)} queues ({summary}). " + check.get("hint", ""))
+    return result(check, PASS, check.get("pass", f"Spread by {by}: {summary}."))
+
+
 def check_exchange(check: dict, b: dict, ctx: dict) -> dict:
     return _pending(ctx, check) or _find(_snap(b).get("exchanges", []), check, "exchange", lambda x: f"`{x['name']}` ({x.get('type')})")
 
@@ -237,7 +256,7 @@ def check_messages(check: dict, b: dict, ctx: dict) -> dict:
     msgs = _messages(b, queue)
     if msgs is None:
         known = [q["name"] for q in _snap(b).get("queues", [])]
-        return result(check, FAIL, f"There's no queue `{queue}` to read messages from." + (f" Queues: {_fmt_list(known)}.{_closest(queue, known)}" if known else ""))
+        return result(check, FAIL, f"There's no queue `{queue}` to read messages from." + (f" Queues: {_fmt_list(known)}.{_closest(queue, known)}" if known else "") + (" " + check["hint"] if check.get("hint") else ""))
     where = check.get("where", {})
     hits = [m for m in msgs if _matches(m, where)[0]]
     ok, need = _count_ok(len(hits), check.get("count"))
@@ -250,6 +269,27 @@ def check_messages(check: dict, b: dict, ctx: dict) -> dict:
     else:
         msg = f"`{queue}` held {len(hits)} matching messages; expected {need}."
     return result(check, FAIL, msg + (" " + check["hint"] if check.get("hint") else ""))
+
+
+def check_disjoint(check: dict, b: dict, ctx: dict) -> dict:
+    """No value of `field` (default routing_key) shows up in more than one of `queues`: key affinity."""
+    if (p := _pending(ctx, check, "Draining queues once the run finishes…")):
+        return p
+    field_ = check.get("field", "routing_key")
+    owner: dict[str, str] = {}
+    clashes: list[str] = []
+    seen = 0
+    for q in check["queues"]:
+        for m in _messages(b, q) or []:
+            v = str(_get(m, field_))
+            seen += 1
+            if owner.setdefault(v, q) != q and len(clashes) < 3:
+                clashes.append(f"`{v}` in both `{owner[v]}` and `{q}`")
+    if not seen:
+        return result(check, FAIL, "None of those queues held any messages. " + check.get("hint", ""))
+    if clashes:
+        return result(check, FAIL, f"The same {field_} landed in more than one queue: {', '.join(clashes)}. " + check.get("hint", ""))
+    return result(check, PASS, check.get("pass", f"{len(owner)} distinct {field_}s, each in exactly one queue."))
 
 
 def _ints(values: list[Any]) -> list[int]:
@@ -535,10 +575,10 @@ def check_access(check: dict, b: dict, ctx: dict) -> dict:
 def check_output(check: dict, t: dict, ctx: dict) -> dict:
     text = "\n".join(line["text"] for line in ctx.get("output", []) if line.get("stream") == "stdout")
     if "contains" in check and check["contains"] not in text:
-        return result(check, FAIL, f"Output doesn't contain `{check['contains']}`.")
+        return result(check, FAIL, f"Output doesn't contain `{check['contains']}`." + (" " + check["hint"] if check.get("hint") else ""))
     if "regex" in check and not re.search(check["regex"], text, re.M):
-        return result(check, FAIL, "Output didn't match the expected pattern.")
-    return result(check, PASS, "Output looks right.")
+        return result(check, FAIL, "Output didn't match the expected pattern." + (" " + check["hint"] if check.get("hint") else ""))
+    return result(check, PASS, check.get("pass", "Output looks right."))
 
 
 def check_exit(check: dict, t: dict, ctx: dict) -> dict:
@@ -550,6 +590,8 @@ def check_exit(check: dict, t: dict, ctx: dict) -> dict:
 
 CHECKS: dict[str, Callable[[dict, dict, dict], dict]] = {
     "queue": check_queue,
+    "spread": check_spread,
+    "disjoint": check_disjoint,
     "exchange": check_exchange,
     "binding": check_binding,
     "policy": check_policy,

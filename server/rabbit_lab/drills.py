@@ -1,6 +1,6 @@
 """Chaos experiments and incidents: timed fault timelines on the shared scenario.
 
-Both run on the one Signal Shop, so only one can be active at a time; everyone
+Both run on the one order pipeline and cluster, so only one can be active at a time; everyone
 else can watch it. On a team deployment that makes an incident a *game day*:
 an admin starts it and everybody investigates the same live system.
 
@@ -152,6 +152,8 @@ class Drills:
 
     async def _experiment(self, act: Activity, spec: dict) -> None:
         await self.reset()
+        if spec.get("baseline_set"):
+            await self.apply(spec["baseline_set"])
         steady = spec.get("steady_state") or {}
         threshold, abort_at = steady.get("threshold"), steady.get("abort_at", steady.get("abort_above"))
         below = steady.get("direction") == "below"  # e.g. a success ratio: lower is worse
@@ -160,8 +162,15 @@ class Drills:
             return v < limit if below else v > limit
 
         held = True
+        steps = sorted(spec.get("steps") or [], key=lambda s: float(s.get("at", 0)))  # timed changes, seconds from start
         while time.time() < act.ends:
             now = time.time()
+            while steps and act.started + float(steps[0].get("at", 0)) <= now:
+                step = steps.pop(0)
+                if step.get("set"):
+                    await self.apply(step["set"])
+                if "load" in step:
+                    await self.load(float(step["load"]))
             phase = next((p["name"] for p in act.phases if p["start"] <= now < p["end"]), "recovery")
             if phase != act.phase:
                 act.phase = phase
@@ -173,6 +182,8 @@ class Drills:
                 elif phase == "recovery" and act.fault_ended is None:
                     act.fault_ended = now
                     await self.reset()
+                    if spec.get("recovery_set"):
+                        await self.apply(spec["recovery_set"])
             value = await self._sample(act)
             if phase == "inject" and value is not None:
                 if threshold is not None and breaks(value, threshold):
@@ -197,7 +208,12 @@ class Drills:
             a = s.get("at", 0)
             return random.uniform(float(a.get("min", 0)), float(a.get("max", a.get("min", 0)))) if isinstance(a, dict) else float(a)
 
-        steps = sorted(({**s, "at": at(s)} for s in spec.get("timeline", [])), key=lambda s: s["at"])
+        # `after: N` places a step N seconds after the one before it (whose time may be random).
+        steps, prev = [], 0.0
+        for s in spec.get("timeline", []):
+            prev = prev + float(s["after"]) if "after" in s else at(s)
+            steps.append({**s, "at": prev})
+        steps.sort(key=lambda s: s["at"])
         i = 0
         act.phase = "investigating"
         while time.time() < act.ends:

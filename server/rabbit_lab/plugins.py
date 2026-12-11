@@ -364,8 +364,11 @@ class Registry:
                 if not enabled_packs or pack.id in enabled_packs:
                     packs[pack.id] = pack
             except Exception as e:
+                # Keep the last good version of this pack; one broken file shouldn't hide the others.
                 log.error("reload failed for %s: %s", p, e)
-                return
+                old = next((x for x in self.packs.values() if x.path == p.parent), None)
+                if old is not None:
+                    packs[old.id] = old
         self.packs = packs
 
     @property

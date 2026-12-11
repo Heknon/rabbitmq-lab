@@ -3,6 +3,9 @@ title: Your first message
 summary: Declare a queue, publish ten messages to it, and consume them back.
 kind: code
 minutes: 6
+sources:
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_exchange_type_direct.beam"
+- "api:/api/queues/{vhost}"
 concepts: [amqp-model, default-exchange, connections-channels]
 assumes: [Python basics]
 runtime: {timeout: 20}
@@ -28,9 +31,10 @@ checks:
   where: {queue: hello, ack_required: true}
   hint: Leave `auto_ack` at its default (False) and call `basic_ack` yourself.
 - id: empty
-  type: queue
+  type: messages
   title: Every message was acked, so the queue is empty when your program ends
-  where: {name: hello, messages: 0}
+  queue: hello
+  count: {max: 0}
   hint: A message you received but never acked goes back to the queue when your connection closes.
 - id: one-connection
   type: events

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Check that each incident's fault produces the evidence its lesson asks for.
 
-Applies the incident's faults directly (skipping the slow timeline), waits,
-then grades a known-good evidence query through the lesson's answer endpoint.
-Takes a few minutes per incident.
+Applies the incident's timeline directly (the fault right away, later steps at
+their relative times), waits, then grades a known-good evidence query through
+the lesson's answer endpoint. Before the fault the same query must fail, and
+known-wrong queries must fail during it. Takes a few minutes per incident.
 
-    python scripts/test_incidents.py                       # all incidents
-    python scripts/test_incidents.py incident-retry-storm  # one
+    python scripts/test_incidents.py              # all incidents
+    python scripts/test_incidents.py hot-node     # one
 """
 
 from __future__ import annotations
@@ -18,98 +19,88 @@ import time
 import urllib.request
 
 LAB = os.getenv("LAB_URL", "http://localhost:8000").rstrip("/")
-WAIT = int(os.getenv("WAIT_S", "100"))
+WAIT = int(os.getenv("WAIT_S", "90"))
+PACK = "incidents"
 
 SOLUTIONS = {
-    "incident-tail-latency": 'histogram_quantile(0.99, sum by (le, http_route) (rate(http_server_request_duration_seconds_bucket{service_name="inventory"}[2m])))',
-    "incident-retry-storm": 'sum(rate(http_server_request_duration_seconds_count{service_name="payments",http_route="/charge"}[2m])) / sum(rate(http_server_request_duration_seconds_count{service_name="checkout",http_route="/checkout"}[2m]))',
-    "incident-saturation": "max_over_time(db_client_connection_pending_requests[5m])",
-    "incident-bad-deploy": 'sum by (app_user_tier) (rate(shop_checkouts_total{outcome="failed"}[2m]))',
-    "incident-silent-failure": 'sum(rate(shop_order_value_USD_count[2m])) / sum(rate(shop_checkouts_total{outcome="ok"}[2m]))',
-    "incident-memory-leak": 'max_over_time(process_memory_usage_bytes{service_name="inventory"}[10m])',
-    "incident-cardinality": "count(shop_checkouts_total)",
+    "poison-pill": "sum(rate(rabbitmq_channel_messages_redelivered_total[2m]))",
+    "publishers-hang": "max by (node) (rabbitmq_alarms_memory_used_watermark)",
+    "missing-emails": 'sum(rate(pipeline_processed_total{role="email"}[2m])) / sum(rate(pipeline_processed_total{role="billing"}[2m]))',
+    "backlog-wont-drain": 'sum(rabbitmq_detailed_queue_messages_unacked{queue="shipping"})',
+    "hot-node": "sum by (node) (rate(rabbitmq_connections_opened_total[1m]))",
+    "lost-after-patch": 'sum(increase(pipeline_processed_total{role="email"}[10m])) - sum(increase(pipeline_processed_total{role="billing"}[10m]))',
+    "periodic-reconnects": 'sum(increase(pipeline_duplicates_total{role="billing"}[5m]))',
+    "minute-of-not-found": 'min_over_time(up{job="rabbitmq", node="rmq3"}[10m])',
 }
 
-# Wrong evidence queries that passed before the incident audit. Each must be
-# rejected while the fault is active (when the right answer passes).
-H = "http_server_request_duration_seconds"
+# Plausible wrong answers. Each must be rejected while the fault is active.
 MISTAKES = {
-    "incident-tail-latency": [
-        f'histogram_quantile(0.5, sum by (le, http_route) (rate({H}_bucket{{service_name="inventory"}}[2m])))',
-        f'histogram_quantile(0.99, sum by (le, http_route) ({H}_bucket{{service_name="inventory"}}))',
-        f'histogram_quantile(0.9, sum by (le, http_route) (increase({H}_bucket{{service_name="inventory"}}[1h])))',
-    ],
-    "incident-retry-storm": [
-        f'sum by (service_name) (rate({H}_count{{service_name=~"payments|checkout"}}[2m]))',
-        f'sum(rate({H}_count{{service_name=~"payments|checkout"}}[2m])) / sum(rate({H}_count{{service_name="checkout"}}[2m]))',
-        f'sum(rate(http_client_request_duration_seconds_count{{service_name="checkout"}}[2m])) / sum(rate({H}_count{{service_name="checkout"}}[2m])) # payments',
-    ],
-    "incident-saturation": [
-        "count(db_client_connection_pending_requests)",
-        "sum(rate(db_client_connection_pending_requests[5m]))",
-        'sum(db_client_connection_pending_requests) + sum(db_client_connection_count{state="used"})',
-        "max_over_time(db_client_connection_pending_requests[1h])",
-    ],
-    "incident-bad-deploy": [
-        'count by (app_user_tier) (shop_checkouts_total{outcome="failed"})',
-        'bottomk(1, sum by (app_user_tier) (rate(shop_checkouts_total{outcome="ok"}[2m])))',
-    ],
-    "incident-silent-failure": [
-        f'sum(rate(shop_order_value_USD_count[2m])) / sum(rate({H}_count{{service_name="storefront"}}[2m]))',
-        'sum by (app_user_tier) (rate(shop_order_value_USD_count[2m])) < 1',
-        'shop_checkouts_total{outcome="ok"} and 1 - (sum(rate(shop_order_value_USD_count[2m])) / sum(rate(shop_checkouts_total{outcome="ok"}[2m])))',
-    ],
-    "incident-memory-leak": [
-        "sum(process_memory_usage_bytes)",
-        'sum_over_time(process_memory_usage_bytes{service_name="inventory"}[10m])',
-    ],
-    "incident-cardinality": [
-        'count({__name__=~"shop_.*"})',
-        f"sum({H}_count)",
-        f"count({H}_bucket)",
-        "count_over_time(shop_checkouts_total[5m])",
-    ],
+    "poison-pill": ['sum(rate(pipeline_redelivered_total{role="billing"}[2m]))', "sum(rabbitmq_channel_messages_redelivered_total)"],
+    "publishers-hang": ["max by (node) (rabbitmq_alarms_free_disk_space_watermark)"],
+    "missing-emails": ['sum(pipeline_processed_total{role="email"}) / sum(pipeline_processed_total{role="billing"})'],
+    "backlog-wont-drain": ['sum(rabbitmq_detailed_queue_messages_ready{queue="shipping"})'],
+    "hot-node": ["sum by (node) (rabbitmq_connections)", "sum by (node) (rabbitmq_connections_opened_total)"],
+    "lost-after-patch": ['sum(rate(pipeline_processed_total{role="email"}[10m])) - sum(rate(pipeline_processed_total{role="billing"}[10m]))'],
+    "minute-of-not-found": ['up{job="rabbitmq", node="rmq3"}'],
 }
 
 
 def call(path: str, body: dict | None = None) -> dict:
-    req = urllib.request.Request(LAB + path, data=json.dumps(body).encode() if body is not None else None, headers={"content-type": "application/json"}, method="POST" if body is not None else "GET")
-    with urllib.request.urlopen(req, timeout=60) as r:
+    req = urllib.request.Request(LAB + path, data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"content-type": "application/json"}, method="POST" if body is not None else "GET")
+    with urllib.request.urlopen(req, timeout=120) as r:
         return json.load(r)
+
+
+def answer(slug: str, q: str) -> dict:
+    return call(f"/api/lessons/{PACK}/{slug}/answer", {"question": "evidence", "answer": q})
+
+
+def apply(step: dict) -> None:
+    if "load" in step:
+        call("/api/scenario/load", {"rps": step["load"]})
+    for svc, faults in (step.get("set") or {}).items():
+        call(f"/api/scenario/services/{svc}/chaos", faults)
 
 
 def main() -> int:
     import yaml
 
-    root = os.path.join(os.path.dirname(__file__), "..", "plugins", "lessons", "practice")
+    root = os.path.join(os.path.dirname(__file__), "..", "plugins", "lessons", PACK)
     wanted = set(sys.argv[1:]) or set(SOLUTIONS)
     failures = 0
     for slug in SOLUTIONS:
         if slug not in wanted:
             continue
-        text = open(os.path.join(root, slug, "lesson.md")).read()
-        meta = yaml.safe_load(text.split("---")[1])
+        meta = yaml.safe_load(open(os.path.join(root, slug, "lesson.md")).read().split("---")[1])
+        timeline = meta["incident"]["timeline"]
         call("/api/scenario/reset", {})
-        time.sleep(5)
-        baseline = call(f"/api/lessons/practice/{slug}/answer", {"question": "evidence", "answer": SOLUTIONS[slug]})
-        for step in meta["incident"]["timeline"]:
-            if "load" in step:
-                call("/api/scenario/load", {"rps": step["load"]})
-            for svc, faults in (step.get("set") or {}).items():
-                call(f"/api/scenario/services/{svc}/chaos", faults)
+        call("/api/scenario/load", {"rps": 40})
+        time.sleep(20)
+        baseline = answer(slug, SOLUTIONS[slug])
+        fault_i = next(i for i, s in enumerate(timeline) if s.get("fault"))
+        for step in timeline[:fault_i]:
+            apply(step)
+        time.sleep(20)
+        apply(timeline[fault_i])
+        for step in timeline[fault_i + 1:]:
+            time.sleep(float(step.get("after", 0)))
+            apply(step)
         time.sleep(WAIT)
-        during = call(f"/api/lessons/practice/{slug}/answer", {"question": "evidence", "answer": SOLUTIONS[slug]})
-        passed_wrong = [q for q in MISTAKES.get(slug, []) if call(f"/api/lessons/practice/{slug}/answer", {"question": "evidence", "answer": q})["correct"]]
+        during = answer(slug, SOLUTIONS[slug])
+        passed_wrong = [q for q in MISTAKES.get(slug, []) if answer(slug, q)["correct"]]
         call("/api/scenario/reset", {})
-        call("/api/scenario/load", {"rps": 2})
+        call("/api/scenario/load", {"rps": 40})
         ok = during["correct"] and not baseline["correct"] and not passed_wrong
         failures += not ok
-        print(f"{'PASS' if ok else 'FAIL'} {slug}: during={during['correct']} baseline={baseline['correct']}")
+        print(f"{'PASS' if ok else 'FAIL'} {slug}: during={during['correct']} baseline={baseline['correct']}", flush=True)
         if not during["correct"]:
-            print("     ", during["explanation"])
+            print("     ", during["explanation"], flush=True)
+        if baseline["correct"]:
+            print("      the evidence query already passed before the fault", flush=True)
         for q in passed_wrong:
-            print("      wrong query passed:", q)
-        time.sleep(20)
+            print("      wrong query passed:", q, flush=True)
+        time.sleep(30)
     print(f"\n{failures} failing incident(s)")
     return 1 if failures else 0
 

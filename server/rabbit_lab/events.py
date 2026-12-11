@@ -105,7 +105,7 @@ class Tracer:
     management statistics, nothing is lost when a program closes its channel
     within the same second it opened it."""
 
-    MAX_RECORDS = 20000
+    MAX_RECORDS = 60000
 
     def __init__(self, host: str, port: int, vhost: str, user: str, password: str):
         self.host, self.port, self.vhost, self.user, self.password = host, port, vhost, user, password

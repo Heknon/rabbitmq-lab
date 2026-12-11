@@ -64,7 +64,9 @@ DEFAULT_CHAOS = {
     "transient": False,  # publish with delivery_mode 1
     "confirms": True,
     "connection_per_publish": False,
-    "routing_key": None,  # override, e.g. "order.create.eu" (matches nothing)
+    "mandatory": True,  # publish with mandatory=True, so unroutable orders come back instead of vanishing
+    "routing_key": None,  # override, e.g. "order.created.v2.{region}"; {region} is filled in
+    "ha_pattern": None,  # (orders role) re-point the ha-pipeline policy at these queues
     # consumers
     "slow_ms": 10,
     "prefetch": 20,
@@ -74,7 +76,13 @@ DEFAULT_CHAOS = {
     "ack_delay_ms": 0,  # hold each ack this long (a stuck batch)
     "binding": None,  # rebind this consumer's queue with another key
     "workers": 2,
+    "hoarder": False,  # worker 0 is an old build: prefetch 0 (unlimited) and slow
+    "node": None,  # pin this service's connections to one node, e.g. "rmq1"
 }
+
+# Each team bound its own queue; email's binding is the strict one.
+BINDINGS = {"billing": "order.created.#", "shipping": "order.created.#", "email": "order.created.*", "reporting": "order.created.#"}
+HA_PATTERN = "^(billing|shipping|email|reporting)$"
 
 
 def role_defaults() -> dict:
@@ -155,9 +163,13 @@ def ensure_topology() -> None:
     mgmt("POST", f"/bindings/{v}/e/orders.dlx/q/orders.dead", {"routing_key": ""})
     for q, node in CONSUMERS.items():
         mgmt("PUT", f"/queues/{v}/{q}", {"durable": True, "node": f"rabbit@{node}"})
-        mgmt("POST", f"/bindings/{v}/e/orders/q/{q}", {"routing_key": "order.created.*"})
-    mgmt("PUT", f"/policies/{v}/ha-pipeline", {
-        "pattern": "^(billing|shipping|email|reporting)$", "apply-to": "queues", "priority": 0,
+        mgmt("POST", f"/bindings/{v}/e/orders/q/{q}", {"routing_key": BINDINGS[q]})
+    set_ha(HA_PATTERN)
+
+
+def set_ha(pattern: str) -> None:
+    mgmt("PUT", f"/policies/{VHOST}/ha-pipeline", {
+        "pattern": pattern, "apply-to": "queues", "priority": 0,
         "definition": {"ha-mode": "exactly", "ha-params": 2, "ha-sync-mode": "automatic", "dead-letter-exchange": "orders.dlx"},
     })
 
@@ -185,7 +197,7 @@ def publisher() -> None:
             if conn is None or conn.is_closed or S.chaos["connection_per_publish"]:
                 if conn is not None and conn.is_open:
                     conn.close()
-                conn = connect()
+                conn = connect(prefer=S.chaos["node"])
                 ch = conn.channel()
                 if S.chaos["confirms"]:
                     ch.confirm_delivery()
@@ -193,9 +205,9 @@ def publisher() -> None:
             seq += 1
             region = REGIONS[seq % len(REGIONS)]
             body = json.dumps({"id": f"ord-{seq}", "seq": seq, "region": region, "amount": round(random.uniform(5, 500), 2), "ts": time.time()})
-            key = S.chaos["routing_key"] or f"order.created.{region}"
+            key = S.chaos["routing_key"].replace("{region}", region) if S.chaos["routing_key"] else f"order.created.{region}"
             props = pika.BasicProperties(delivery_mode=1 if S.chaos["transient"] else 2, message_id=f"ord-{seq}", content_type="application/json")
-            ch.basic_publish("orders", key, body.encode(), props, mandatory=True)
+            ch.basic_publish("orders", key, body.encode(), props, mandatory=bool(S.chaos["mandatory"]))
             PUBLISHED.labels(ROLE).inc()
             S.bump("published")
             if S.chaos["confirms"]:
@@ -229,20 +241,21 @@ def worker(index: int) -> None:
             continue
         conn = None
         try:
-            conn = connect(prefer=CONSUMERS.get(ROLE))
+            conn = connect(prefer=S.chaos["node"] or CONSUMERS.get(ROLE))
             WORKERS_UP.labels(ROLE).inc()
             ch = conn.channel()
             prefetch = int(S.chaos["prefetch"])
-            ch.basic_qos(prefetch_count=prefetch)
+            hoarding = bool(S.chaos["hoarder"]) and index == 0
+            ch.basic_qos(prefetch_count=0 if hoarding else prefetch)
             if ROLE == "reporting":
                 reporting_loop(conn, ch)
                 continue
             for method, props, body in ch.consume(queue, inactivity_timeout=0.5):
-                if S.chaos["stopped"] or index >= int(S.chaos["workers"]) or int(S.chaos["prefetch"]) != prefetch:
+                if S.chaos["stopped"] or index >= int(S.chaos["workers"]) or int(S.chaos["prefetch"]) != prefetch or (bool(S.chaos["hoarder"]) and index == 0) != hoarding:
                     break
                 if method is None:
                     continue
-                handle(ch, method, props, body)
+                handle(ch, method, props, body, extra_ms=400 if hoarding else 0)
             try:
                 ch.cancel()
             except Exception:
@@ -260,7 +273,7 @@ def worker(index: int) -> None:
                     pass
 
 
-def handle(ch, method, props, body) -> None:
+def handle(ch, method, props, body, extra_ms: float = 0) -> None:
     try:
         order = json.loads(body)
     except ValueError:
@@ -272,7 +285,7 @@ def handle(ch, method, props, body) -> None:
         every = int(S.chaos["poison_every"] or 0)
         if every and int(order.get("seq", 0)) % every == 0:
             raise ValueError(f"cannot process {order.get('id')}: bad address")
-        time.sleep(float(S.chaos["slow_ms"]) / 1000)
+        time.sleep((float(S.chaos["slow_ms"]) + extra_ms) / 1000)
         oid = str(order.get("id"))
         with S.lock:
             dup = oid in S.seen
@@ -323,7 +336,7 @@ def rebind(key: str | None) -> None:
     for b in mgmt("GET", f"/queues/{v}/{ROLE}/bindings").json():
         if b["source"] == "orders":
             mgmt("DELETE", f"/bindings/{v}/e/orders/q/{ROLE}/{b['properties_key']}")
-    mgmt("POST", f"/bindings/{v}/e/orders/q/{ROLE}", {"routing_key": key or "order.created.*"})
+    mgmt("POST", f"/bindings/{v}/e/orders/q/{ROLE}", {"routing_key": key or BINDINGS[ROLE]})
 
 
 # ---------------------------------------------------------------- HTTP
@@ -347,15 +360,20 @@ def stats() -> dict:
 def chaos(body: dict) -> dict:
     if body.get("reset"):
         old = S.chaos.get("binding")
+        had_ha = S.chaos.get("ha_pattern")
         S.chaos = role_defaults()
         if old and ROLE in CONSUMERS:
             rebind(None)
+        if had_ha and ROLE == "orders":
+            set_ha(HA_PATTERN)
         return stats()
     for k, v in body.items():
         if k in DEFAULT_CHAOS:
             S.chaos[k] = v
     if "binding" in body and ROLE in CONSUMERS:
         rebind(body["binding"])
+    if body.get("ha_pattern") and ROLE == "orders":
+        set_ha(body["ha_pattern"])
     return stats()
 
 
