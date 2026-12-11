@@ -80,23 +80,23 @@ Experiments may also set `baseline_set` (applied at start), `steps: [{at: s, set
 
 Faults are chaos keys posted to a scenario service (`POST /api/scenario/services/<id>/chaos`); `{"reset": true}` on every service (and the cluster) removes them all.
 
-| Fault | Keys | Service | Removed by | Evidence |
-|---|---|---|---|---|
-| poison loop | `poison_every: N`, `on_error: requeue` | a consumer (billing, shipping, email) | reset | `rabbitmq_channel_messages_redelivered_total` |
-| slow consumer | `slow_ms`, `ack_delay_ms`, `prefetch`, `workers`, `stopped` | a consumer | reset | `rabbitmq_detailed_queue_messages_ready` rising |
-| hoarding worker | `hoarder: true` (worker 0: prefetch 0, slow) | a consumer | reset | `rabbitmq_detailed_queue_messages_unacked` |
-| routing change | `routing_key: "order.created.v2.{region}"` (email binds `order.created.*`, the others `order.created.#`) | orders | reset | `pipeline_processed_total{role="email"}` |
-| rebinding | `binding: <key>` | a consumer | reset (restores its default binding) | bindings |
-| connection churn | `connection_per_publish: true`, `node: rmq1` | orders | reset | `rabbitmq_connections_opened_total` by node |
-| transient publishes | `transient: true`, `confirms: false` | orders | reset | `rabbitmq_queue_messages_persistent` |
-| policy gap | `ha_pattern: <regex>` (re-points `ha-pipeline`) | orders | reset (restores the pattern) | queue `policy`, mirrors |
-| publish rate | `/_load {rps}` (max 2000) | orders | reset (40/s) | `rabbitmq_global_messages_received_total` |
-| node faults | `node_stop|kill|restart|disconnect|pause|start|connect: rmqN` | cluster (controller) | reset heals: starts, reconnects, unpauses | `up{job="rabbitmq"}`, queue state |
-| memory alarm | `memory_watermark: {node, value}` | cluster | reset restores 0.6 | `rabbitmq_alarms_memory_used_watermark` |
-| disk alarm | `disk_limit: {node, value}` | cluster | reset restores 1GB | `rabbitmq_alarms_free_disk_space_watermark` |
-| consumer timeout | `consumer_timeout_ms` (every node, `application:set_env`) | cluster | reset restores 30 min | channel closes, `pipeline_duplicates_total` |
-| temporary policy | `policy: {vhost, name, pattern, definition, priority, apply_to}` | cluster | reset clears it | queue `effective_policy_definition` |
-| load generator | `perf_test: {args, seconds}` (PerfTest container on the cluster network) | cluster | reset removes it and its leftover `perf.*` queues | `rabbitmq_global_messages_received_total` |
+| Fault | Keys | Service | Removed by | Time limit | Evidence |
+|---|---|---|---|---|---|
+| poison loop | `poison_every: N`, `on_error: requeue` | a consumer (billing, shipping, email) | reset | incident or experiment length; lesson faults expire after 900 s | `rabbitmq_channel_messages_redelivered_total` |
+| slow consumer | `slow_ms`, `ack_delay_ms`, `prefetch`, `workers`, `stopped` | a consumer | reset | incident or experiment length; lesson faults expire after 900 s | `rabbitmq_detailed_queue_messages_ready` rising |
+| hoarding worker | `hoarder: true` (worker 0: prefetch 0, slow) | a consumer | reset | incident or experiment length; lesson faults expire after 900 s | `rabbitmq_detailed_queue_messages_unacked` |
+| routing change | `routing_key: "order.created.v2.{region}"` (email binds `order.created.*`, the others `order.created.#`) | orders | reset | incident or experiment length; lesson faults expire after 900 s | `pipeline_processed_total{role="email"}` |
+| rebinding | `binding: <key>` | a consumer | reset (restores its default binding) | incident or experiment length; lesson faults expire after 900 s | bindings |
+| connection churn | `connection_per_publish: true`, `node: rmq1` | orders | reset | incident or experiment length; lesson faults expire after 900 s | `rabbitmq_connections_opened_total` by node |
+| transient publishes | `transient: true`, `confirms: false` | orders | reset | incident or experiment length; lesson faults expire after 900 s | `rabbitmq_queue_messages_persistent` |
+| policy gap | `ha_pattern: <regex>` (re-points `ha-pipeline`) | orders | reset (restores the pattern) | incident or experiment length; lesson faults expire after 900 s | queue `policy`, mirrors |
+| publish rate | `/_load {rps}` (max 2000) | orders | reset (40/s) | incident or experiment length; lesson faults expire after 900 s | `rabbitmq_global_messages_received_total` |
+| node faults | `node_stop|kill|restart|disconnect|pause|start|connect: rmqN` | cluster (controller) | reset heals: starts, reconnects, unpauses | incident or experiment length; lesson faults expire after 900 s | `up{job="rabbitmq"}`, queue state |
+| memory alarm | `memory_watermark: {node, value}` | cluster | reset restores 0.6 | incident or experiment length; lesson faults expire after 900 s | `rabbitmq_alarms_memory_used_watermark` |
+| disk alarm | `disk_limit: {node, value}` | cluster | reset restores 1GB | incident or experiment length; lesson faults expire after 900 s | `rabbitmq_alarms_free_disk_space_watermark` |
+| consumer timeout | `consumer_timeout_ms` (every node, `application:set_env`) | cluster | reset restores 30 min | incident or experiment length; lesson faults expire after 900 s | channel closes, `pipeline_duplicates_total` |
+| temporary policy | `policy: {vhost, name, pattern, definition, priority, apply_to}` | cluster | reset clears it | incident or experiment length; lesson faults expire after 900 s | queue `effective_policy_definition` |
+| load generator | `perf_test: {args, seconds}` (PerfTest container on the cluster network) | cluster | reset removes it and its leftover `perf.*` queues | PerfTest `-z seconds` (5 to 900 s), then reset | `rabbitmq_global_messages_received_total` |
 
 ## Isolation
 
