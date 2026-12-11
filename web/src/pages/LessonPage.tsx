@@ -176,7 +176,7 @@ export default function LessonPage() {
   const complete = state === "done";
   const crumbs = flat ? [
     { label: flat.pack.title, to: "/", hideSm: true },
-    { label: flat.module.title, hideSm: true },
+    ...(flat.module.title !== flat.pack.title ? [{ label: flat.module.title, hideSm: true }] : []),
     { label: flat.title },
   ] : [];
   const locked = flat?.pack.locked;
@@ -231,7 +231,7 @@ export default function LessonPage() {
     else if (l.kind === "experiment" || l.kind === "incident") {
       const quiz = <QuizWorkbench lesson={l} onChecks={onChecks} header={<ActivityPanel lesson={l} />} />;
       // Incidents you investigate from the command line get a console under the questions.
-      workbench = l.console ? <Split id="incident-v" vertical initial={0.55} min={0.25} max={0.85} first={quiz} second={<ConsoleWorkbench lesson={l} onChecks={() => undefined} />} /> : quiz;
+      workbench = l.console ? <Split id="incident-v" vertical initial={0.55} min={0.25} max={0.85} first={quiz} second={<ConsoleWorkbench lesson={l} onChecks={() => undefined} terminalOnly />} /> : quiz;
     }
     // A task with a workspace is done in the console; one without (e.g. in Grafana) is verified.
     else if (l.kind === "task") workbench = l.workspace ? <ConsoleWorkbench lesson={l} onChecks={onChecks} /> : <TaskWorkbench lesson={l} onChecks={onChecks} />;

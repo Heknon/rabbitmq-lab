@@ -178,7 +178,7 @@ input[type="range"] { accent-color: var(--accent); width: 100%; }
 .prose h3 { margin: 22px 0 8px; font-size: 14.5px; font-weight: 650; }
 .prose strong { font-weight: 620; color: var(--text); }
 .prose a { color: var(--info); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--info) 40%, transparent); text-underline-offset: 3px; }
-.prose :not(pre) > code { padding: 1px 5px; border-radius: 4px; background: var(--surface-3); font-size: 0.86em; color: var(--text); border: 1px solid var(--border); white-space: nowrap; }
+.prose :not(pre) > code { padding: 1px 5px; border-radius: 4px; background: var(--surface-3); font-size: 0.86em; color: var(--text); border: 1px solid var(--border); overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .prose pre { margin: 0 0 16px; padding: 12px 14px; border-radius: var(--radius); background: var(--code-bg); border: 1px solid var(--border); overflow-x: auto; font-size: 12.5px; line-height: 1.6; }
 .prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 16px; font-size: 13.5px; }
 .prose th, .prose td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
@@ -789,6 +789,7 @@ a.confirm:hover { background: var(--hover); }
 .term-sys b { color: var(--text); font-family: var(--font-mono); }
 .term-err { color: var(--err); margin-bottom: 8px; }
 .term-examples { width: 100%; margin-top: 4px; }
+.term-examples .chip-btn { height: auto; min-height: 24px; padding: 3px 8px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .term-input { display: flex; align-items: center; }
 .term-input input { flex: 1; background: transparent; border: 0; outline: none; color: var(--text); font: inherit; padding: 0; }
 .node-pick { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; color: var(--text-3); }

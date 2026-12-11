@@ -1,7 +1,7 @@
 """Editor intelligence for learner code: completions, signature help and hover docs.
 
 Static analysis with Jedi against the packages installed in this image, which are
-the same pinned OpenTelemetry packages the runner executes with. Nothing is run
+the same pinned packages (pika) the runner executes with. Nothing is run
 and nothing is fetched, so it works air-gapped. Jedi isn't thread-safe, so every
 request goes through one worker thread.
 """
@@ -150,9 +150,8 @@ async def hover(code: str, offset: int) -> dict | None:
 
 
 async def warm_up() -> None:
-    """Index the OpenTelemetry packages once, so the first keystroke is fast."""
-    sample = ("from opentelemetry import trace, metrics, propagate\nfrom opentelemetry.trace import SpanKind\n"
-              "from opentelemetry.sdk.trace import TracerProvider\n"
-              "tracer = trace.get_tracer('x')\nwith tracer.start_as_current_span('x') as span:\n    span.")
+    """Index pika once, so the first keystroke is fast."""
+    sample = ("import pika\nconn = pika.BlockingConnection(pika.ConnectionParameters('x'))\n"
+              "ch = conn.channel()\nch.")
     await complete(sample, len(sample))
     await complete("import logging\nlogging.", len("import logging\nlogging."))

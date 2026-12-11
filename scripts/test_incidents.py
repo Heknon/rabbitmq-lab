@@ -76,7 +76,9 @@ def main() -> int:
         timeline = meta["incident"]["timeline"]
         call("/api/scenario/reset", {})
         call("/api/scenario/load", {"rps": 40})
-        time.sleep(20)
+        # As in the lesson, where the fault comes 150-420 s in: let the evidence
+        # windows (up to [2m]) forget the previous drill before sampling the baseline.
+        time.sleep(150)
         baseline = answer(slug, SOLUTIONS[slug])
         fault_i = next(i for i, s in enumerate(timeline) if s.get("fault"))
         for step in timeline[:fault_i]:

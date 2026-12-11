@@ -12,7 +12,7 @@ type Tab = "broker" | "nodes" | "access";
  * it acts on (a vhost of your own, or a sandbox cluster), and a Check button that
  * grades what's there now.
  */
-export default function ConsoleWorkbench({ lesson, onChecks }: { lesson: Lesson; onChecks: (c: CheckResult[]) => void }) {
+export default function ConsoleWorkbench({ lesson, onChecks, terminalOnly = false }: { lesson: Lesson; onChecks: (c: CheckResult[]) => void; terminalOnly?: boolean }) {
   const { meta, toast } = useLab();
   const [ws, setWs] = useState<Workspace | null>(null);
   const [opening, setOpening] = useState(true);
@@ -110,7 +110,7 @@ export default function ConsoleWorkbench({ lesson, onChecks }: { lesson: Lesson;
         </label>
         <span className="spacer" />
         <button className="btn btn-ghost btn-sm" onClick={() => void open(true)} disabled={opening} title="Throw the workspace away and start this task again"><RotateCcw />Reset</button>
-        <button className="btn btn-primary btn-sm" onClick={check} disabled={checking || !ws?.ready}>{checking ? <span className="spinner" /> : <ClipboardCheck />}Check</button>
+        {!terminalOnly && <button className="btn btn-primary btn-sm" onClick={check} disabled={checking || !ws?.ready}>{checking ? <span className="spinner" /> : <ClipboardCheck />}Check</button>}
       </div>
       <div className="terminal" onClick={() => inputRef.current?.focus()}>
         {opening && <div className="term-sys"><span className="spinner" /> {lesson.workspace?.type === "sandbox" ? "Starting your sandbox cluster (about 20 s)…" : "Preparing your workspace…"}</div>}
@@ -166,5 +166,6 @@ export default function ConsoleWorkbench({ lesson, onChecks }: { lesson: Lesson;
     </div>
   );
 
+  if (terminalOnly) return <div className="workbench">{terminal}</div>;
   return <div className="workbench"><Split id="console-v" vertical initial={0.58} min={0.25} max={0.85} first={terminal} second={panel} /></div>;
 }

@@ -95,10 +95,9 @@ export default function Home() {
           {error && <div className="banner">Can't reach the lab API: {error.message}</div>}
           <section className="intro">
             <div className="intro-text">
-              <h1>OpenTelemetry, hands on</h1>
+              <h1>RabbitMQ, hands on</h1>
               <p>
-                {total} lessons, {codeLessons} of them in Python against the real SDK. Your telemetry goes through a Collector to{" "}
-                {enabled.length ? new Intl.ListFormat("en", { type: "conjunction" }).format(enabled.map((b) => b.title)) : "the lab"}, and each exercise is graded on what arrives.
+                {total} lessons, {codeLessons} of them in Python with pika, against a real three-node RabbitMQ 3.13 cluster. Each exercise is graded on what the broker actually did.
               </p>
             </div>
             {next && (

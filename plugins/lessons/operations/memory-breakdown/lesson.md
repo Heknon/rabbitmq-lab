@@ -7,7 +7,7 @@ sources:
 - "cmd:rabbitmq-diagnostics memory_breakdown"
 - "target/plugins/rabbit-3.13.7/priv/schema/rabbit.schema#vm_memory_calculation_strategy"
 concepts: [memory-breakdown, management-stats, memory-alarm]
-assumes: [How much memory does the node think it has?]
+assumes: [The memory watermark on a VM]
 workspace:
   type: sandbox
   sandbox:
@@ -35,6 +35,7 @@ checks:
   title: You fixed the cause, not the limit
   regex: "set_vm_memory_high_watermark"
   count: {max: 0}
+  pass: The watermark is where you left it.
   hint: Raising the watermark makes the alarm go away and leaves the leak growing until the OS kills the node. Find what holds the memory.
 - id: cleared
   type: node

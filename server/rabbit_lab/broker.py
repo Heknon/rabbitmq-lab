@@ -79,7 +79,9 @@ class Broker:
             log.warning("could not delete %s: %s", vhost, e)
 
     async def close_connections(self, vhost: str, reason: str = "closed by the lab") -> int:
-        conns = await self.get(f"/vhosts/{q(vhost)}/connections") or []
+        # Leave the lab's own connections (the firehose tracer) alone: closing the
+        # tracer would stop the exact counts that checks read for the rest of the run.
+        conns = [c for c in await self.get(f"/vhosts/{q(vhost)}/connections") or [] if c.get("user") != self.auth[0]]
         for c in conns:
             await self.http.delete(f"/connections/{q(c['name'])}", headers={"X-Reason": reason})
         return len(conns)
