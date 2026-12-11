@@ -66,6 +66,11 @@ class LoadRequest(BaseModel):
     rps: float
 
 
+class ConsoleRequest(BaseModel):
+    line: str
+    node: str = "rmq1"
+
+
 def deep_merge(a: dict, b: dict) -> dict:
     out = dict(a)
     for k, v in b.items():
@@ -841,10 +846,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"applied": applied}
 
     # ------------------------------------------------------------ workspaces and the console (task lessons)
-    class ConsoleRequest(BaseModel):
-        line: str
-        node: str = "rmq1"
-
     def ws_lesson(pack: str, slug: str):
         lesson = lesson_or_404(f"{pack}/{slug}")
         if lesson.kind not in ("task", "config", "incident", "experiment"):

@@ -70,11 +70,39 @@ class ControllerClient:
 
 # ---------------------------------------------------------------- the service
 
+from pydantic import BaseModel  # noqa: E402
+
+
+class ExecRequest(BaseModel):
+    node: str = "rmq1"
+    argv: list[str]
+    sandbox: str | None = None
+    timeout: float = 30
+
+class NodeRequest(BaseModel):
+    op: str
+    node: str
+    sandbox: str | None = None
+
+class PerfRequest(BaseModel):
+    args: list[str]
+    seconds: int = 20
+
+class SandboxRequest(BaseModel):
+    nodes: int = 1
+    image: str = "rabbitmq:3.13-management"
+    images: list[str] | None = None  # per node, for mixed-version clusters
+    config: str = ""
+    advanced: str | None = None
+    enabled_plugins: str = "[rabbitmq_management,rabbitmq_prometheus]."
+    cluster: bool = True  # peer discovery between the sandbox nodes
+
+
+
 
 def create_controller_app():
     import docker
     from fastapi import FastAPI, HTTPException
-    from pydantic import BaseModel
 
     client = docker.from_env()
     project = os.getenv("RABBIT_LAB_PROJECT", "rabbitmq-lab")
@@ -110,11 +138,6 @@ def create_controller_app():
     def ctl(node: str, *args: str, sandbox: str | None = None) -> dict:
         return run_exec(container(node, sandbox), ["rabbitmqctl", *args])
 
-    class ExecRequest(BaseModel):
-        node: str = "rmq1"
-        argv: list[str]
-        sandbox: str | None = None
-        timeout: float = 30
 
     @app.get("/healthz")
     def healthz() -> dict:
@@ -127,10 +150,6 @@ def create_controller_app():
             raise HTTPException(400, f"Only {', '.join(sorted(TOOLS))} can run on a node.")
         return run_exec(container(req.node, req.sandbox), req.argv, min(req.timeout, 120))
 
-    class NodeRequest(BaseModel):
-        op: str
-        node: str
-        sandbox: str | None = None
 
     def node_op(op: str, node: str, sandbox: str | None = None) -> dict:
         if op not in NODE_OPS:
@@ -229,9 +248,6 @@ def create_controller_app():
         faults.clear()
 
     # ------------------------------------------------------------ PerfTest
-    class PerfRequest(BaseModel):
-        args: list[str]
-        seconds: int = 20
 
     @app.post("/perf-test")
     def perf(req: PerfRequest) -> dict:
@@ -245,14 +261,6 @@ def create_controller_app():
         return {"output": out.decode("utf-8", "replace")[-MAX_OUTPUT:], "duration_ms": round((time.monotonic() - started) * 1000)}
 
     # ------------------------------------------------------------ sandboxes
-    class SandboxRequest(BaseModel):
-        nodes: int = 1
-        image: str = "rabbitmq:3.13-management"
-        images: list[str] | None = None  # per node, for mixed-version clusters
-        config: str = ""
-        advanced: str | None = None
-        enabled_plugins: str = "[rabbitmq_management,rabbitmq_prometheus]."
-        cluster: bool = True  # peer discovery between the sandbox nodes
 
     def put_file(c, path: str, text: str) -> None:
         data = text.encode()

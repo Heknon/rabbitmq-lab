@@ -515,6 +515,20 @@ def check_console(check: dict, b: dict, ctx: dict) -> dict:
     return result(check, PASS, check.get("pass", f"Ran `{hits[-1]['line']}`."))
 
 
+def check_access(check: dict, b: dict, ctx: dict) -> dict:
+    """The lab tried each action as the user; did the broker allow exactly what it should?"""
+    results = (b.get("access") or {}).get(check["id"])
+    if results is None:
+        return result(check, PENDING, "Trying the actions as the user…")
+    for r in results:
+        if r["outcome"] != r["expect"]:
+            verb = {"publish": "publish to", "declare_queue": "declare queue", "consume": "read from", "declare_exchange": "declare exchange", "bind": "bind queue", "connect": "connect to"}[r["action"]]
+            if r["expect"] == "ok":
+                return result(check, FAIL, f"`{str(check.get('user')).replace('$VHOST', b.get('vhost', ''))}` could not {verb} `{r['target']}`: {r['detail']}." + (" " + check["hint"] if check.get("hint") else ""))
+            return result(check, FAIL, f"`{str(check.get('user')).replace('$VHOST', b.get('vhost', ''))}` was allowed to {verb} `{r['target']}`, which it shouldn't be." + (" " + check["hint"] if check.get("hint") else ""))
+    return result(check, PASS, check.get("pass", f"`{check.get('user')}` can do exactly what it should."))
+
+
 # ----------------------------------------------------------------- output
 
 
@@ -548,6 +562,7 @@ CHECKS: dict[str, Callable[[dict, dict, dict], dict]] = {
     "node": check_node,
     "probe": check_probe,
     "console": check_console,
+    "access": check_access,
     "output": check_output,
     "exit": check_exit,
 }

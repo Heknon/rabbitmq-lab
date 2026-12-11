@@ -12,4 +12,4 @@ modules:
     title: Exchanges, bindings and queues
     description: Why a publisher never names a queue, and how a message finds its way.
     assumes: [Python basics]
-    lessons: [first-message]
+    lessons: [first-message, permissions]

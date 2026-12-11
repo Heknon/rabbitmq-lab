@@ -2,11 +2,13 @@
 """Smoke-test lessons against a running lab.
 
 For every code lesson: the solution must pass all checks, and the starter
-must fail at least one (otherwise the exercise is a no-op). Query lessons run
-their solution query.
+must fail at least one (otherwise the exercise is a no-op). Task lessons: a
+fresh workspace must fail a check, and running solution.sh in the console must
+pass them all. Quizzes: the answer key (read from the lesson files) must be
+accepted. Query lessons run their solution query.
 
     python scripts/test_lessons.py                       # all lessons, http://localhost:8000
-    python scripts/test_lessons.py otel-core/counters    # just one
+    python scripts/test_lessons.py amqp/first-message    # just one
     LAB_URL=http://lab.example python scripts/test_lessons.py
     LAB_USER=ci LAB_PASSWORD=... python scripts/test_lessons.py   # labs with accounts
 """
@@ -15,7 +17,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
+from pathlib import Path
+
+import yaml
 import time
 import http.cookiejar
 import urllib.request
@@ -26,13 +32,66 @@ OPENER = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.coo
 
 def call(path: str, body: dict | None = None) -> dict:
     req = urllib.request.Request(LAB + path, data=json.dumps(body).encode() if body is not None else None, headers={"content-type": "application/json"}, method="POST" if body is not None else "GET")
-    with OPENER.open(req, timeout=60) as r:
+    with OPENER.open(req, timeout=240) as r:
         return json.load(r)
+
+
+ROOT = Path(__file__).resolve().parents[1] / "plugins" / "lessons"
+
+
+def front_matter(lid: str) -> dict:
+    raw = (ROOT / lid / "lesson.md").read_text()
+    m = re.match(r"^---\n(.*?)\n---\n", raw, re.S)
+    return yaml.safe_load(m.group(1)) if m else {}
+
+
+def task(lid: str, lesson: dict) -> tuple[bool, list[str]]:
+    notes = []
+    call(f"/api/lessons/{lid}/workspace?reset=true", {})
+    before = call(f"/api/lessons/{lid}/check", {})["checks"]
+    if all(c["status"] == "pass" for c in before):
+        notes.append("a fresh workspace already passes every check; the task has nothing to do")
+    for raw in (lesson.get("solution") or {}).get("content", "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        node = "rmq1"
+        if line.startswith("@"):
+            node, line = line[1:].split(" ", 1)
+        if line.startswith("sleep "):
+            time.sleep(float(line.split()[1]))
+            continue
+        r = call(f"/api/lessons/{lid}/console", {"line": line, "node": node})
+        if r["code"] != 0 and not raw.rstrip().endswith("# may fail"):
+            notes.append(f"`{line}` exited {r['code']}: {r['output'].strip()[-300:]}")
+    after = call(f"/api/lessons/{lid}/check", {})["checks"]
+    bad = [c for c in after if c["status"] != "pass"]
+    notes += [f"solution ✗ {c['title']}: {c['detail']}" for c in bad]
+    return not bad and not any("nothing to do" in n for n in notes), notes
+
+
+def quiz(lid: str) -> tuple[bool, list[str]]:
+    meta = front_matter(lid)
+    notes = []
+    for i, q in enumerate((meta.get("quiz") or {}).get("questions", [])):
+        if q.get("kind") in ("time", "outcome", "query") or "answer" not in q:
+            continue
+        ans = q["answer"]
+        ans = [str({True: "yes", False: "no"}.get(a, a)) for a in ans] if isinstance(ans, list) else str({True: "yes", False: "no"}.get(ans, ans))
+        r = call(f"/api/lessons/{lid}/answer", {"question": q.get("id", f"q{i}"), "answer": ans})
+        if not r["correct"]:
+            notes.append(f"answer key rejected for {q.get('id', f'q{i}')}: {r['explanation']}")
+        wrong = next((o["id"] for o in q.get("options") or [] if str(o["id"]) not in (ans if isinstance(ans, list) else [ans])), None)
+        if wrong is not None and not q.get("multiple"):
+            r = call(f"/api/lessons/{lid}/answer", {"question": q.get("id", f"q{i}"), "answer": str(wrong)})
+            if r["correct"]:
+                notes.append(f"a wrong option ({wrong}) was accepted for {q.get('id', f'q{i}')}")
+    return not notes, notes
 
 
 def run(lesson: str, code: str) -> dict:
     run = call("/api/runs", {"lesson": lesson, "code": code})
-    deadline = time.time() + 60
+    deadline = time.time() + 150
     while time.time() < deadline:
         time.sleep(1)
         snap = call(f"/api/runs/{run['id']}")
@@ -55,7 +114,19 @@ def main() -> int:
                     continue
                 lesson = call(f"/api/lessons/{lid}")
                 kind = lesson["kind"]
-                if kind in ("code", "collector"):
+                if kind == "task":
+                    ok, notes = task(lid, lesson)
+                    failures += not ok
+                    print(f"{'PASS' if ok else 'FAIL'} {lid}")
+                    for n in notes:
+                        print(f"     {n}")
+                elif kind == "quiz":
+                    ok, notes = quiz(lid)
+                    failures += not ok
+                    print(f"{'PASS' if ok else 'FAIL'} {lid}")
+                    for n in notes:
+                        print(f"     {n}")
+                elif kind in ("code", "config"):
                     if not lesson.get("solution"):
                         print(f"SKIP {lid}: no solution")
                         continue

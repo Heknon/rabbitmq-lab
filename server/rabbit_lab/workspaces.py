@@ -27,6 +27,8 @@ from typing import Any
 
 from .broker import Broker, bulk_publish
 from .controller import ControllerClient, parse_console
+from urllib.parse import quote
+
 from .runs import apply_topology, expand_messages
 
 log = logging.getLogger("rabbit_lab.workspaces")
@@ -66,6 +68,7 @@ class Workspace:
     created: float = field(default_factory=time.time)
     ready: bool = False
     error: str | None = None
+    extra_users: list[str] = field(default_factory=list)
 
     def public(self) -> dict:
         return {
@@ -103,6 +106,9 @@ class Workspaces:
             ws = self.items.get(key)
             if ws and ws.ready and not reset:
                 return ws
+            if ws:
+                for u in ws.extra_users:
+                    await self.broker.delete(f"/users/{quote(u, safe='')}")
             spec = lesson.meta.get("workspace") or {"type": "vhost"}
             ws = Workspace(key=key, user_id=user_id, lesson=lesson.id, type=spec.get("type", "vhost"))
             self.items[key] = ws
@@ -115,6 +121,14 @@ class Workspaces:
                     ws.password = await self.broker.create_vhost(ws.vhost, ws.user, tags="management")
                     self.by_vhost[ws.vhost] = ws
                     setup = spec.get("setup") or {}
+                    # Extra users the task needs (users are cluster-wide, so they're named after the vhost).
+                    for u in setup.get("users", []):
+                        name = u["name"].replace("$VHOST", ws.vhost)
+                        await self.broker.put(f"/users/{quote(name, safe='')}", {"password": u.get("password", "app"), "tags": u.get("tags", "")})
+                        ws.extra_users.append(name)
+                        if u.get("permissions"):
+                            p = u["permissions"]
+                            await self.broker.put(f"/permissions/{quote(ws.vhost, safe='')}/{quote(name, safe='')}", {"configure": p.get("configure", ""), "write": p.get("write", ""), "read": p.get("read", "")})
                     await apply_topology(self.broker, ws.vhost, setup)
                     msgs = [m for p in setup.get("publish", []) for m in expand_messages(p)]
                     if msgs:
@@ -237,6 +251,9 @@ class Workspaces:
             out["nodes"] = await self.sandbox_nodes(ws)
         else:
             out["nodes"] = await self.broker.nodes()
+        access = [c for c in lesson.checks() if c.get("type") == "access"]
+        if access:
+            out["access"] = {c["id"]: await asyncio.to_thread(try_access, self.settings.amqp_host, self.settings.amqp_port, ws.vhost, c) for c in access}
         return out
 
     async def peek(self, vhost: str, queue: str, limit: int = 500) -> list[dict]:
@@ -300,6 +317,8 @@ class Workspaces:
         return out
 
     async def delete(self, ws: Workspace) -> None:
+        for u in ws.extra_users:
+            await self.broker.delete(f"/users/{quote(u, safe='')}")
         if ws.vhost:
             await self.broker.delete_vhost(ws.vhost, ws.user)
             self.by_vhost.pop(ws.vhost, None)
@@ -319,3 +338,45 @@ def _opt(argv: list[str], names: tuple[str, ...]) -> str | None:
             if a.startswith(n + "="):
                 return a.split("=", 1)[1]
     return None
+
+
+def try_access(host: str, port: int, vhost: str, check: dict) -> list[dict]:
+    """Act as a user and record what the broker allowed: the only honest test of permissions."""
+    import pika
+
+    results = []
+    for action in check.get("actions", []):
+        kind = next(k for k in ("publish", "declare_queue", "consume", "declare_exchange", "bind", "connect") if k in action)
+        target = action[kind]
+        outcome, detail = "ok", ""
+        try:
+            user = str(check.get("user", "app")).replace("$VHOST", vhost)
+            params = pika.ConnectionParameters(host, port, vhost, pika.PlainCredentials(user, check.get("password", "app")), connection_attempts=1, socket_timeout=5)
+            conn = pika.BlockingConnection(params)
+            try:
+                ch = conn.channel()
+                if kind == "publish":
+                    ch.confirm_delivery()
+                    ch.basic_publish(target, action.get("routing_key", ""), b"access check")
+                elif kind == "declare_queue":
+                    ch.queue_declare(target, durable=True)
+                elif kind == "declare_exchange":
+                    ch.exchange_declare(target, "direct", durable=True)
+                elif kind == "consume":
+                    ch.basic_get(target)
+                elif kind == "bind":
+                    ch.queue_bind(target, action.get("exchange", ""), action.get("routing_key", ""))
+            finally:
+                if conn.is_open:
+                    conn.close()
+        except pika.exceptions.ProbableAccessDeniedError as e:
+            outcome, detail = "denied", "could not open the vhost: " + str(e)[:200]
+        except pika.exceptions.ProbableAuthenticationError:
+            outcome, detail = "denied", "login refused (wrong user or password)"
+        except pika.exceptions.ChannelClosedByBroker as e:
+            outcome = "denied" if e.reply_code == 403 else "error"
+            detail = f"{e.reply_code} {e.reply_text}"
+        except Exception as e:
+            outcome, detail = "error", f"{type(e).__name__}: {e}"[:200]
+        results.append({"action": kind, "target": target, "expect": action.get("expect", "ok"), "outcome": outcome, "detail": detail})
+    return results

@@ -32,6 +32,7 @@ x-lab-image: &lab-image
 x-pipeline: &pipeline
   <<: *lab-image
   entrypoint: ["python", "/app/plugins/scenarios/pipeline/app.py"]
+  volumes: [./plugins:/app/plugins:ro]
   environment: &pipeline-env
     AMQP_NODES: rmq1:5672,rmq2:5672,rmq3:5672
     PIPELINE_MGMT_URL: http://rmq1:15672/api
@@ -97,8 +98,10 @@ services:
       VICTORIAMETRICS_URL: http://victoriametrics:8428
       GRAFANA_URL: http://grafana:3000
     volumes:
-      # Mounted so lesson and plugin edits show up without a rebuild.
+      # Mounted so lesson, plugin and server edits show up without a rebuild
+      # (lessons immediately; server code on `docker compose restart lab`).
       - ./plugins:/app/plugins:ro
+      - ./server:/app/server:ro
     depends_on:
       rmq1: {condition: service_healthy}
     healthcheck:
@@ -135,6 +138,7 @@ services:
       RABBIT_LAB_PROJECT: rabbitmq-lab
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - ./server:/app/server:ro
     restart: unless-stopped
 
   orders:
