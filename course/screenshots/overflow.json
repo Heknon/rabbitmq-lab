@@ -5,7 +5,7 @@
     "width": 390,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/home-390-dark.png",
     "overflow": 0
   },
@@ -15,7 +15,7 @@
     "width": 390,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/home-390-light.png",
     "overflow": 0
   },
@@ -25,7 +25,7 @@
     "width": 768,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/home-768-dark.png",
     "overflow": 0
   },
@@ -35,7 +35,7 @@
     "width": 768,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/home-768-light.png",
     "overflow": 0
   },
@@ -45,7 +45,7 @@
     "width": 1024,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/home-1024-dark.png",
     "overflow": 0
   },
@@ -55,7 +55,7 @@
     "width": 1024,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/home-1024-light.png",
     "overflow": 0
   },
@@ -65,7 +65,7 @@
     "width": 1280,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/home-1280-dark.png",
     "overflow": 0
   },
@@ -75,7 +75,7 @@
     "width": 1280,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/home-1280-light.png",
     "overflow": 0
   },
@@ -85,7 +85,7 @@
     "width": 1440,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/home-1440-dark.png",
     "overflow": 0
   },
@@ -95,7 +95,7 @@
     "width": 1440,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/home-1440-light.png",
     "overflow": 0
   },
@@ -105,7 +105,7 @@
     "width": 390,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/code-390-dark.png",
     "overflow": 0
   },
@@ -115,7 +115,7 @@
     "width": 390,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/code-390-light.png",
     "overflow": 0
   },
@@ -125,7 +125,7 @@
     "width": 768,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/code-768-dark.png",
     "overflow": 0
   },
@@ -135,7 +135,7 @@
     "width": 768,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/code-768-light.png",
     "overflow": 0
   },
@@ -145,7 +145,7 @@
     "width": 1024,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/code-1024-dark.png",
     "overflow": 0
   },
@@ -155,7 +155,7 @@
     "width": 1024,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/code-1024-light.png",
     "overflow": 0
   },
@@ -165,7 +165,7 @@
     "width": 1280,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/code-1280-dark.png",
     "overflow": 0
   },
@@ -175,7 +175,7 @@
     "width": 1280,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/code-1280-light.png",
     "overflow": 0
   },
@@ -185,7 +185,7 @@
     "width": 1440,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/code-1440-dark.png",
     "overflow": 0
   },
@@ -195,7 +195,7 @@
     "width": 1440,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/code-1440-light.png",
     "overflow": 0
   },
@@ -205,7 +205,7 @@
     "width": 390,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/task-390-dark.png",
     "overflow": 0
   },
@@ -215,7 +215,7 @@
     "width": 390,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/task-390-light.png",
     "overflow": 0
   },
@@ -225,7 +225,7 @@
     "width": 768,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/task-768-dark.png",
     "overflow": 0
   },
@@ -235,7 +235,7 @@
     "width": 768,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/task-768-light.png",
     "overflow": 0
   },
@@ -245,7 +245,7 @@
     "width": 1024,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/task-1024-dark.png",
     "overflow": 0
   },
@@ -255,7 +255,7 @@
     "width": 1024,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/task-1024-light.png",
     "overflow": 0
   },
@@ -265,7 +265,7 @@
     "width": 1280,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/task-1280-dark.png",
     "overflow": 0
   },
@@ -275,7 +275,7 @@
     "width": 1280,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/task-1280-light.png",
     "overflow": 0
   },
@@ -285,7 +285,7 @@
     "width": 1440,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/task-1440-dark.png",
     "overflow": 0
   },
@@ -295,7 +295,7 @@
     "width": 1440,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/task-1440-light.png",
     "overflow": 0
   },
@@ -305,7 +305,7 @@
     "width": 390,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/sandbox-390-dark.png",
     "overflow": 0
   },
@@ -315,7 +315,7 @@
     "width": 390,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/sandbox-390-light.png",
     "overflow": 0
   },
@@ -325,7 +325,7 @@
     "width": 768,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/sandbox-768-dark.png",
     "overflow": 0
   },
@@ -335,7 +335,7 @@
     "width": 768,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/sandbox-768-light.png",
     "overflow": 0
   },
@@ -345,7 +345,7 @@
     "width": 1024,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/sandbox-1024-dark.png",
     "overflow": 0
   },
@@ -355,7 +355,7 @@
     "width": 1024,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/sandbox-1024-light.png",
     "overflow": 0
   },
@@ -365,7 +365,7 @@
     "width": 1280,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/sandbox-1280-dark.png",
     "overflow": 0
   },
@@ -375,7 +375,7 @@
     "width": 1280,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/sandbox-1280-light.png",
     "overflow": 0
   },
@@ -385,7 +385,7 @@
     "width": 1440,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/sandbox-1440-dark.png",
     "overflow": 0
   },
@@ -395,7 +395,7 @@
     "width": 1440,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/sandbox-1440-light.png",
     "overflow": 0
   },
@@ -405,7 +405,7 @@
     "width": 390,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/config-390-dark.png",
     "overflow": 0
   },
@@ -415,7 +415,7 @@
     "width": 390,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/config-390-light.png",
     "overflow": 0
   },
@@ -425,7 +425,7 @@
     "width": 768,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/config-768-dark.png",
     "overflow": 0
   },
@@ -435,7 +435,7 @@
     "width": 768,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/config-768-light.png",
     "overflow": 0
   },
@@ -445,7 +445,7 @@
     "width": 1024,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/config-1024-dark.png",
     "overflow": 0
   },
@@ -455,7 +455,7 @@
     "width": 1024,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/config-1024-light.png",
     "overflow": 0
   },
@@ -465,7 +465,7 @@
     "width": 1280,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/config-1280-dark.png",
     "overflow": 0
   },
@@ -475,7 +475,7 @@
     "width": 1280,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/config-1280-light.png",
     "overflow": 0
   },
@@ -485,7 +485,7 @@
     "width": 1440,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/config-1440-dark.png",
     "overflow": 0
   },
@@ -495,7 +495,7 @@
     "width": 1440,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/config-1440-light.png",
     "overflow": 0
   },
@@ -505,7 +505,7 @@
     "width": 390,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/query-390-dark.png",
     "overflow": 0
   },
@@ -515,7 +515,7 @@
     "width": 390,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/query-390-light.png",
     "overflow": 0
   },
@@ -525,7 +525,7 @@
     "width": 768,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/query-768-dark.png",
     "overflow": 0
   },
@@ -535,7 +535,7 @@
     "width": 768,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/query-768-light.png",
     "overflow": 0
   },
@@ -545,7 +545,7 @@
     "width": 1024,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/query-1024-dark.png",
     "overflow": 0
   },
@@ -555,7 +555,7 @@
     "width": 1024,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/query-1024-light.png",
     "overflow": 0
   },
@@ -565,7 +565,7 @@
     "width": 1280,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/query-1280-dark.png",
     "overflow": 0
   },
@@ -575,7 +575,7 @@
     "width": 1280,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/query-1280-light.png",
     "overflow": 0
   },
@@ -585,7 +585,7 @@
     "width": 1440,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/query-1440-dark.png",
     "overflow": 0
   },
@@ -595,7 +595,7 @@
     "width": 1440,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/query-1440-light.png",
     "overflow": 0
   },
@@ -605,7 +605,7 @@
     "width": 390,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/quiz-390-dark.png",
     "overflow": 0
   },
@@ -615,7 +615,7 @@
     "width": 390,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/quiz-390-light.png",
     "overflow": 0
   },
@@ -625,7 +625,7 @@
     "width": 768,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/quiz-768-dark.png",
     "overflow": 0
   },
@@ -635,7 +635,7 @@
     "width": 768,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/quiz-768-light.png",
     "overflow": 0
   },
@@ -645,7 +645,7 @@
     "width": 1024,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/quiz-1024-dark.png",
     "overflow": 0
   },
@@ -655,7 +655,7 @@
     "width": 1024,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/quiz-1024-light.png",
     "overflow": 0
   },
@@ -665,7 +665,7 @@
     "width": 1280,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/quiz-1280-dark.png",
     "overflow": 0
   },
@@ -675,7 +675,7 @@
     "width": 1280,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/quiz-1280-light.png",
     "overflow": 0
   },
@@ -685,7 +685,7 @@
     "width": 1440,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/quiz-1440-dark.png",
     "overflow": 0
   },
@@ -695,7 +695,7 @@
     "width": 1440,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/quiz-1440-light.png",
     "overflow": 0
   },
@@ -705,7 +705,7 @@
     "width": 390,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/experiment-390-dark.png",
     "overflow": 0
   },
@@ -715,7 +715,7 @@
     "width": 390,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/experiment-390-light.png",
     "overflow": 0
   },
@@ -725,7 +725,7 @@
     "width": 768,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/experiment-768-dark.png",
     "overflow": 0
   },
@@ -735,7 +735,7 @@
     "width": 768,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/experiment-768-light.png",
     "overflow": 0
   },
@@ -745,7 +745,7 @@
     "width": 1024,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/experiment-1024-dark.png",
     "overflow": 0
   },
@@ -755,7 +755,7 @@
     "width": 1024,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/experiment-1024-light.png",
     "overflow": 0
   },
@@ -765,7 +765,7 @@
     "width": 1280,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/experiment-1280-dark.png",
     "overflow": 0
   },
@@ -775,7 +775,7 @@
     "width": 1280,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/experiment-1280-light.png",
     "overflow": 0
   },
@@ -785,7 +785,7 @@
     "width": 1440,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/experiment-1440-dark.png",
     "overflow": 0
   },
@@ -795,7 +795,7 @@
     "width": 1440,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/experiment-1440-light.png",
     "overflow": 0
   },
@@ -805,7 +805,7 @@
     "width": 390,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/incident-390-dark.png",
     "overflow": 0
   },
@@ -815,7 +815,7 @@
     "width": 390,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/incident-390-light.png",
     "overflow": 0
   },
@@ -825,7 +825,7 @@
     "width": 768,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/incident-768-dark.png",
     "overflow": 0
   },
@@ -835,7 +835,7 @@
     "width": 768,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/incident-768-light.png",
     "overflow": 0
   },
@@ -845,7 +845,7 @@
     "width": 1024,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/incident-1024-dark.png",
     "overflow": 0
   },
@@ -855,7 +855,7 @@
     "width": 1024,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/incident-1024-light.png",
     "overflow": 0
   },
@@ -865,7 +865,7 @@
     "width": 1280,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/incident-1280-dark.png",
     "overflow": 0
   },
@@ -875,7 +875,7 @@
     "width": 1280,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/incident-1280-light.png",
     "overflow": 0
   },
@@ -885,7 +885,7 @@
     "width": 1440,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/incident-1440-dark.png",
     "overflow": 0
   },
@@ -895,7 +895,7 @@
     "width": 1440,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/incident-1440-light.png",
     "overflow": 0
   },
@@ -905,7 +905,7 @@
     "width": 390,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/stack-390-dark.png",
     "overflow": 0
   },
@@ -915,7 +915,7 @@
     "width": 390,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/stack-390-light.png",
     "overflow": 0
   },
@@ -925,7 +925,7 @@
     "width": 768,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/stack-768-dark.png",
     "overflow": 0
   },
@@ -935,7 +935,7 @@
     "width": 768,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/stack-768-light.png",
     "overflow": 0
   },
@@ -945,7 +945,7 @@
     "width": 1024,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/stack-1024-dark.png",
     "overflow": 0
   },
@@ -955,7 +955,7 @@
     "width": 1024,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/stack-1024-light.png",
     "overflow": 0
   },
@@ -965,7 +965,7 @@
     "width": 1280,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/stack-1280-dark.png",
     "overflow": 0
   },
@@ -975,7 +975,7 @@
     "width": 1280,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/stack-1280-light.png",
     "overflow": 0
   },
@@ -985,7 +985,7 @@
     "width": 1440,
     "height": 900,
     "theme": "dark",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/stack-1440-dark.png",
     "overflow": 0
   },
@@ -995,7 +995,7 @@
     "width": 1440,
     "height": 900,
     "theme": "light",
-    "wait": 3000,
+    "wait": 1500,
     "path": "course/screenshots/stack-1440-light.png",
     "overflow": 0
   }
