@@ -27,7 +27,7 @@ EXPECT = {
     "classic-queues/home-node": "held",
     "classic-queues/failover": "held",
     "classic-queues/promotion": "rejected",
-    "operations/partitions": "held",
+    "operations/partitions": "rejected",  # confirms stall until net_ticktime
     "operations/memory-alarm": "rejected",
     "operations/disk-alarm": "rejected",
     "scale/credit-flow": "rejected",

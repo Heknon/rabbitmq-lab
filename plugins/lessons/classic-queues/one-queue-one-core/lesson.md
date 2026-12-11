@@ -36,7 +36,14 @@ quiz:
     - {id: same, label: About the same (less than 1.3×), max: 1.3}
     - {id: more, label: "Clearly more (1.3× to 2.5×)", min: 1.3, max: 2.5}
     - {id: lots, label: "Much more (2.5× or above)", min: 2.5}
-    explanation: Each queue is one Erlang process, and one process runs on one scheduler (one core) at a time.
+    explanation: >-
+      Each queue is one Erlang process, and one process runs on one scheduler
+      (one core) at a time. Four queues can only go faster if there are idle
+      cores for them. In this lab three nodes and the load generator share one
+      small machine, so the gain is often small or nothing; on a dedicated
+      node with many cores, spreading one hot queue over several is how you
+      lift its ceiling. Whichever you saw, check the node's CPU before you
+      blame the queue.
     hint: Compare the plateau in the baseline with the plateau during the inject phase.
   - id: why
     prompt: Why does one queue have a ceiling at all?

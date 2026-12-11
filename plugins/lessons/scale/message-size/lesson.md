@@ -36,9 +36,10 @@ quiz:
     numerator: [65, 98]
     denominator: [15, 48]
     options:
-    - {id: hundredth, label: "About 1/100 or less (below 0.02)", max: 0.02}
-    - {id: tenth, label: "Between 1/50 and 1/5 (0.02 to 0.2)", min: 0.02, max: 0.2}
-    - {id: half, label: "More than 1/5 (above 0.2)", min: 0.2}
+    - {id: hundredth, label: "About 1/100 or less (below 0.03)", max: 0.03}
+    - {id: tenth, label: "Around 1/20 (0.03 to 0.1)", min: 0.03, max: 0.1}
+    - {id: fifth, label: "Between 1/10 and 1/2 (0.1 to 0.5)", min: 0.1, max: 0.5}
+    - {id: same, label: "More than half (above 0.5)", min: 0.5}
     explanation: Each message has a fixed cost (routing, a queue operation, a confirm, a delivery, an ack) plus a cost per byte. Big messages amortise the fixed part, so bytes per second go up even as messages per second fall.
     hint: Compare the two plateaus.
   - id: store

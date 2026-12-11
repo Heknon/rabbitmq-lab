@@ -37,8 +37,8 @@ quiz:
     denominator: [15, 55]
     options:
     - {id: same, label: "About the same (above 0.85)", min: 0.85}
-    - {id: some, label: "Noticeably lower (0.5 to 0.85)", min: 0.5, max: 0.85}
-    - {id: half, label: "Half or less (below 0.5)", max: 0.5}
+    - {id: some, label: "Noticeably lower (0.35 to 0.85)", min: 0.35, max: 0.85}
+    - {id: half, label: "A third or less (below 0.35)", max: 0.35}
     explanation: Every message is now sent to a second node and confirmed only when both have it.
     hint: Compare the first plateau with the second.
   - id: all

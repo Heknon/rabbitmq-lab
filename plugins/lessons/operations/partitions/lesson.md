@@ -35,7 +35,15 @@ quiz:
     - {id: held, label: "Yes, publishing carried on"}
     - {id: rejected, label: "No, publishing dropped below the limit"}
     - {id: aborted, label: The experiment was aborted}
-    explanation: The publisher is connected to rmq1, which stayed in the majority with rmq2. Its queues' leaders on rmq3 failed over to their mirrors.
+    explanation: >-
+      The publisher is connected to rmq1, which stayed in the majority, yet it
+      published nothing for about a minute. It waits for a confirm on every
+      message, and each order is routed to `shipping`, whose leader is on rmq3.
+      A silent network closes no sockets, so rmq1 keeps waiting for rmq3 until
+      Erlang distribution gives up on it (`net_ticktime`). Then the
+      `shipping` mirror on the majority side is promoted and the confirms flow
+      again. On a partition, a cluster that "stays up" still stalls its
+      publishers for a net_ticktime.
   - id: what
     prompt: "What did rmq3 do once it noticed it could only see itself? (Its `cluster_status` during the fault, and `up` for rmq3 in Explore, tell you.)"
     options:
@@ -81,6 +89,10 @@ disconnects **rmq3** from the cluster network for 110 s, reconnects it and
 watches 70 s of recovery. Use the console during the fault: run
 `rabbitmqctl cluster_status` with the node selector on **rmq1** and on
 **rmq3**.
+
+Watch the publish rate too. Before you start, decide whether it will carry
+on: rmq1 stays in the majority, but some of the queues it routes to are led
+from rmq3.
 
 > [!WARNING]
 > Never run `pause_minority` on a 2-node cluster: each node sees exactly half,
