@@ -3,7 +3,7 @@ title: The memory alarm
 summary: Push one node over its memory watermark and see who gets blocked.
 kind: experiment
 minutes: 10
-concepts: [memory-alarm, flow-control, resource-alarms]
+concepts: [memory-watermark, credit-flow, connection-blocked]
 assumes: [The memory watermark on a VM]
 sources:
 - "cmd:rabbitmqctl set_vm_memory_high_watermark"

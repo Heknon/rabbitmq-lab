@@ -6,7 +6,7 @@ minutes: 10
 sources:
 - "cmd:rabbitmqctl join_cluster"
 - "cmd:rabbitmq-diagnostics erlang_cookie_sources"
-concepts: [clustering, erlang-cookie]
+concepts: [clustering]
 assumes: [Joining and leaving a cluster]
 workspace:
   type: sandbox

@@ -3,7 +3,7 @@ title: Reading the node logs
 summary: Real lines from this lab's nodes. What each one means, and which one should wake you up.
 kind: quiz
 minutes: 8
-concepts: [node-logs, investigation]
+concepts: [logs, key-metrics]
 assumes: [Mirroring with a policy, Resource alarms]
 sources:
 - "target/plugins/rabbit-3.13.7/ebin/rabbit_reader.beam"

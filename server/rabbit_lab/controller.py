@@ -20,6 +20,7 @@ import io
 import json
 import logging
 import os
+import re
 import shlex
 import tarfile
 import time
@@ -30,7 +31,7 @@ import httpx
 log = logging.getLogger("rabbit_lab.controller")
 
 TOOLS = {"rabbitmqctl", "rabbitmq-diagnostics", "rabbitmq-plugins", "rabbitmq-queues", "rabbitmq-upgrade", "rabbitmqadmin", "rabbitmq-streams"}
-NODE_OPS = {"stop", "start", "kill", "restart", "disconnect", "connect", "pause", "unpause"}
+NODE_OPS = {"stop", "start", "kill", "restart", "disconnect", "connect", "pause", "unpause", "upgrade"}
 COOKIE = os.getenv("RABBIT_LAB_ERLANG_COOKIE", "rabbitmq-lab-cookie")
 MAX_OUTPUT = 60_000
 
@@ -68,6 +69,11 @@ class ControllerClient:
             raise RuntimeError(r.json().get("detail", f"HTTP {r.status_code}"))
         return r.json()
 
+    async def sandboxes(self) -> list[dict]:
+        r = await self.http.get(f"{self.url}/sandboxes", timeout=20)
+        r.raise_for_status()
+        return r.json()
+
     async def perf_test(self, args: list[str], seconds: int) -> dict:
         r = await self.http.post(f"{self.url}/perf-test", json={"args": args, "seconds": seconds}, timeout=seconds + 60)
         r.raise_for_status()
@@ -89,6 +95,7 @@ class NodeRequest(BaseModel):
     op: str
     node: str
     sandbox: str | None = None
+    image: str | None = None
 
 class PerfRequest(BaseModel):
     args: list[str]
@@ -157,10 +164,40 @@ def create_controller_app():
         return run_exec(container(req.node, req.sandbox), req.argv, min(req.timeout, 120))
 
 
-    def node_op(op: str, node: str, sandbox: str | None = None) -> dict:
+    def upgrade_node(c, node: str, sandbox: str, image: str):
+        """Replace a sandbox node's container with another image, keeping its data
+        volume, its config files and its cookie: what a package upgrade does on a VM."""
+        if not re.fullmatch(r"rabbitmq:3\.\d+(\.\d+)?-management", image):
+            raise HTTPException(400, "Use an official image like rabbitmq:3.13-management.")
+        c.reload()
+        cfg, _ = c.get_archive("/etc/rabbitmq")
+        cfg = b"".join(cfg)
+        env = {k: v for k, v in (e.split("=", 1) for e in c.attrs["Config"]["Env"]) if k.startswith("RABBITMQ_")}
+        labels = dict(c.attrs["Config"]["Labels"])
+        name, net = c.name, f"rmqlab-sbx-{sandbox}"
+        mounts = {m["Name"]: {"bind": m["Destination"], "mode": "rw"} for m in c.attrs.get("Mounts", []) if m.get("Type") == "volume"}
+        if not mounts:
+            raise HTTPException(409, "This sandbox node has no data volume; reset the sandbox and try again.")
+        try:
+            c.stop(timeout=60)
+        except Exception:
+            pass
+        c.remove(force=True)
+        new = client.containers.create(image, name=name, hostname=node, network=net, mem_limit="768m",
+                                       environment=env, labels=labels, volumes=mounts)
+        new.put_archive("/etc", cfg)
+        new.start()
+        return new
+
+    def node_op(op: str, node: str, sandbox: str | None = None, image: str | None = None) -> dict:
         if op not in NODE_OPS:
             raise HTTPException(400, f"Unknown operation {op}")
         c = container(node, sandbox)
+        if op == "upgrade":
+            if not sandbox or not image:
+                raise HTTPException(400, "upgrade needs a sandbox node and an image")
+            c = upgrade_node(c, node, sandbox, image)
+            return {"node": node, "op": op, "container": c.status, "image": image}
         if op == "stop":
             c.stop(timeout=60)
         elif op == "start":
@@ -326,6 +363,17 @@ def create_controller_app():
         cs = nodes(sid)
         return {"id": sid, "nodes": [{"node": c.labels["rabbitmq-lab.node"], "container": c.status, "image": c.image.tags[0] if c.image.tags else c.image.short_id} for c in cs]}
 
+    @app.get("/sandboxes")
+    def list_sandboxes() -> list[dict]:
+        """Every sandbox cluster that exists, with when its first node was created."""
+        out: dict[str, str] = {}
+        for c in client.containers.list(all=True, filters={"label": "rabbitmq-lab.sandbox"}):
+            sid = c.labels.get("rabbitmq-lab.sandbox", "")
+            created = c.attrs.get("Created", "")
+            if sid and (sid not in out or created < out[sid]):
+                out[sid] = created
+        return [{"sid": k, "created": v} for k, v in out.items()]
+
     @app.get("/sandbox/{sid}")
     def get_sandbox(sid: str) -> dict:
         return sandbox_state(sid)
@@ -346,6 +394,8 @@ def create_controller_app():
                 image, name=f"{net_name}-{n}", hostname=n, network=net_name, mem_limit="768m",
                 environment={"RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS": f"-setcookie {COOKIE}", "RABBITMQ_CTL_ERL_ARGS": f"-setcookie {COOKIE}"},
                 labels={"rabbitmq-lab.sandbox": sid, "rabbitmq-lab.node": n},
+                # A named data volume, so `lab upgrade` can swap the image and keep the node's data.
+                volumes={client.volumes.create(f"{net_name}-{n}-data", labels={"rabbitmq-lab.sandbox": sid}).name: {"bind": "/var/lib/rabbitmq", "mode": "rw"}},
             )
             put_file(c, "/etc/rabbitmq/rabbitmq.conf", base + peer + (req.config or ""))
             put_file(c, "/etc/rabbitmq/enabled_plugins", req.enabled_plugins)
@@ -365,12 +415,21 @@ def create_controller_app():
         for c in client.containers.list(all=True, filters={"label": f"rabbitmq-lab.sandbox={sid}"}):
             c.remove(force=True)
         for n in client.networks.list(filters={"label": f"rabbitmq-lab.sandbox={sid}"}):
-            for c in n.containers:
-                try:
-                    n.disconnect(c, force=True)
-                except Exception:
-                    pass
-            n.remove()
+            try:
+                n.reload()  # the listed object's container list is stale; the lab's container is still attached
+                for c in n.containers:
+                    try:
+                        n.disconnect(c, force=True)
+                    except Exception:
+                        pass
+                n.remove()
+            except Exception as e:
+                log.warning("could not remove sandbox network %s: %s", n.name, e)
+        for v in client.volumes.list(filters={"label": f"rabbitmq-lab.sandbox={sid}"}):
+            try:
+                v.remove(force=True)
+            except Exception:
+                pass
         return {"id": sid, "deleted": True}
 
     @app.get("/sandbox/{sid}/logs")
@@ -380,7 +439,7 @@ def create_controller_app():
 
     @app.post("/sandbox/{sid}/node")
     def sandbox_node(sid: str, req: NodeRequest) -> dict:
-        return node_op(req.op, req.node, sid)
+        return node_op(req.op, req.node, sid, req.image)
 
     return app
 

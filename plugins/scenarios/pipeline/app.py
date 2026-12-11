@@ -174,6 +174,32 @@ def set_ha(pattern: str) -> None:
     })
 
 
+def restore_leaders() -> None:
+    """Move each mirrored queue's leader back to its home node, if a restart moved it.
+
+    The 3.x way: a temporary, higher-priority `ha-mode: nodes` policy naming only the
+    home node makes RabbitMQ sync a mirror there and migrate the leader to it; then
+    the temporary policy goes and `ha-pipeline` adds the second copy back."""
+    for q, home in CONSUMERS.items():
+        try:
+            info = mgmt("GET", f"/queues/{VHOST}/{q}").json()
+            if info.get("node") == f"rabbit@{home}" or not info.get("policy"):
+                continue
+            name = f"lab-move-{q}"
+            mgmt("PUT", f"/policies/{VHOST}/{name}", {
+                "pattern": f"^{q}$", "apply-to": "queues", "priority": 10,
+                "definition": {"ha-mode": "nodes", "ha-params": [f"rabbit@{home}"], "ha-sync-mode": "automatic", "dead-letter-exchange": "orders.dlx"},
+            })
+            for _ in range(30):
+                time.sleep(1)
+                if mgmt("GET", f"/queues/{VHOST}/{q}").json().get("node") == f"rabbit@{home}":
+                    break
+            mgmt("DELETE", f"/policies/{VHOST}/{name}")
+            log.info("moved %s's leader back to %s", q, home)
+        except Exception as e:  # best effort: a reset must not fail because of this
+            log.warning("could not move %s back to %s: %s", q, home, e)
+
+
 # ---------------------------------------------------------------- publisher
 
 
@@ -366,6 +392,8 @@ def chaos(body: dict) -> dict:
             rebind(None)
         if had_ha and ROLE == "orders":
             set_ha(HA_PATTERN)
+        if ROLE == "orders":
+            threading.Thread(target=restore_leaders, daemon=True).start()
         return stats()
     for k, v in body.items():
         if k in DEFAULT_CHAOS:

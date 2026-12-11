@@ -3,7 +3,7 @@ title: Checkout times out, consumers are fine
 summary: Publishers hang, yet every consumer is healthy and the queues drain.
 kind: incident
 minutes: 15
-concepts: [memory-alarm, flow-control, investigation]
+concepts: [memory-watermark, credit-flow, key-metrics]
 assumes: [The memory alarm, The metrics that matter]
 tools: [victoriametrics:dashboards, victoriametrics:explore]
 incident:

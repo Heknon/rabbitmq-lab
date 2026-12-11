@@ -3,7 +3,7 @@ title: A minute of NOT_FOUND
 summary: For about a minute, services got NOT_FOUND for their queues. Then it fixed itself.
 kind: incident
 minutes: 15
-concepts: [partitions, pause-minority, mirroring-policy, investigation]
+concepts: [partitions, ha-policies, key-metrics]
 assumes: [Network partitions, Mirrored queues with a policy]
 tools: [victoriametrics:dashboards, victoriametrics:explore]
 incident:

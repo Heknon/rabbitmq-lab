@@ -60,7 +60,6 @@ OpenTelemetry parts replaced by the broker-facing pieces described here.
 | peak | `connections`, `channels`, `consumers`, or `queue` with `messages`/`ready`/`unacked`/`consumers` (each a count or range) | the highest value the lab saw while polling every second during the run is in range | "Up to 200 messages were unacked on `jobs` at once; at most 10 expected." |
 | access | `user`, `password`, `actions: [{publish|consume|declare_queue|declare_exchange|bind|connect: name, expect: ok|denied}]` | the lab performs each action as that user in the workspace vhost and gets the expected result | "Publishing to `audit` as `ws-1.app` succeeded; it should be denied." |
 | console | `regex`, `count`, `succeeded` (default true), `before` (a regex that must not have run first), `output_regex` | commands the learner ran in the console match | "You ran `sync_queue` before `list_queues`. Look before you act." |
-| probe | `failures: {max}`, `unavailable_s: {max}` | the lab's availability probe, running during the task, stayed within limits | "The probe could not publish to `orders.eu` for 34 s while `rmq2` restarted." |
 | output | `contains`, `regex` | the run printed it | "Expected the nacked ids on stdout; saw none." |
 | exit | none | exit code 0 | "The program exited with 1: ChannelClosedByBroker (406 ...)." |
 | query | as in Signal Lab: `reference`, `must_include`, `must_match`, `mistakes`, `expect`, `tolerance` | the learner's MetricsQL matches the reference at the same instant | "Your query returns 3 series; the expected answer has 1." |

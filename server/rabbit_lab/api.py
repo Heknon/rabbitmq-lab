@@ -391,6 +391,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def _warm_intellisense() -> None:
         asyncio.create_task(intellisense.warm_up())
 
+    @app.on_event("startup")
+    async def _reap_sandboxes() -> None:
+        async def loop() -> None:
+            while True:
+                await asyncio.sleep(120)
+                try:
+                    await workspaces.reap()
+                except Exception as e:  # never let the reaper die
+                    log.warning("sandbox reaper: %s", e)
+        asyncio.create_task(loop())
+
     @app.get("/api/meta")
     async def meta() -> dict:
         scenario = registry.scenario()
@@ -978,8 +989,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lesson = ws_lesson(pack, slug)
         ws = await workspaces.ensure(request.state.user.id, lesson)
         data = await workspaces.snapshot(ws, lesson)
-        if lesson.kind in ("incident", "experiment"):
-            data["probe"] = drills.probe_result(lesson.id) if hasattr(drills, "probe_result") else None
         lesson_checks = [c for c in lesson.checks() if c["type"] not in checks.DEFERRED]
         results = checks.evaluate(lesson_checks, data, {"collecting": False, "output": [], "exit_code": 0})
         try:

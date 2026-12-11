@@ -6,7 +6,7 @@ minutes: 12
 sources:
 - "target/sbin/rabbitmq-diagnostics"
 - "cmd:rabbitmq-diagnostics check_local_alarms"
-concepts: [health-checks, pause-minority, memory-alarm]
+concepts: [health-checks, partitions, memory-watermark]
 assumes: [Network partitions]
 workspace:
   type: sandbox

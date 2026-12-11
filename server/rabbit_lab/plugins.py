@@ -247,7 +247,7 @@ def _read_lesson(pack_id: str, module: str, path: Path) -> Lesson | None:
     for f in sorted(path.iterdir()):
         stem = f.stem
         if stem in ("starter", "solution") and f.is_file():
-            files[stem] = {"filename": meta.get("filename", "main.py" if f.suffix == ".py" else f.name.replace(stem, "query")), "language": EXT_LANG.get(f.suffix, "text"), "content": f.read_text()}
+            files[stem] = {"filename": meta.get("filename", {".py": "main.py", ".conf": "rabbitmq.conf"}.get(f.suffix, f.name.replace(stem, "query"))), "language": EXT_LANG.get(f.suffix, "text"), "content": f.read_text()}
         elif f.is_file() and f.name != "lesson.md" and f.suffix in (".py", ".conf", ".config", ".json", ".yaml", ".txt"):
             # Support files: shipped next to main.py in every run and shown read-only (a producer, a fixture).
             files[f.name] = {"filename": f.name, "language": EXT_LANG.get(f.suffix, "text"), "content": f.read_text(), "support": True}

@@ -3,7 +3,7 @@ title: Network partitions and pause_minority
 summary: Cut one node off from the others and watch it pause itself, then rejoin.
 kind: experiment
 minutes: 12
-concepts: [partitions, pause-minority, net-ticktime]
+concepts: [partitions, net-ticktime]
 assumes: [Forming a cluster, Losing the leader]
 sources:
 - "target/plugins/rabbit-3.13.7/priv/schema/rabbit.schema#cluster_partition_handling"

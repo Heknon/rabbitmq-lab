@@ -40,7 +40,7 @@ function Sidebar({ current }: { current: FlatLesson }) {
             {m.lessons.map((l) => (
               <Link key={l.id} to={`/learn/${l.id}`} onMouseEnter={() => api.prefetchLesson(l.id)} onFocus={() => api.prefetchLesson(l.id)} className={`outline-lesson ${l.id === current.id ? "active" : ""}`} aria-current={l.id === current.id ? "page" : undefined}>
                 <StateIcon state={lessonState(p, l.id)} current={l.id === current.id} />
-                <span className="t">{l.title}</span>
+                <span className="t" title={l.title}>{l.title}</span>
               </Link>
             ))}
           </div>

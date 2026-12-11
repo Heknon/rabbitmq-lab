@@ -3,7 +3,7 @@ title: One hot node
 summary: rmq1 is pegged while rmq2 and rmq3 idle. Bigger VMs?
 kind: incident
 minutes: 12
-concepts: [connection-churn, connections-channels, investigation]
+concepts: [connection-churn, connections-channels, key-metrics]
 assumes: [One connection, many channels, The metrics that matter]
 tools: [victoriametrics:dashboards, victoriametrics:explore]
 incident:

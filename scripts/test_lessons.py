@@ -55,6 +55,9 @@ def task(lid: str, lesson: dict) -> tuple[bool, list[str]]:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
+        may_fail = line.endswith("# may fail")
+        if may_fail:
+            line = line[: -len("# may fail")].rstrip()
         node = "rmq1"
         if line.startswith("@"):
             node, line = line[1:].split(" ", 1)
@@ -62,7 +65,7 @@ def task(lid: str, lesson: dict) -> tuple[bool, list[str]]:
             time.sleep(float(line.split()[1]))
             continue
         r = call(f"/api/lessons/{lid}/console", {"line": line, "node": node})
-        if r["code"] != 0 and not raw.rstrip().endswith("# may fail"):
+        if r["code"] != 0 and not may_fail:
             notes.append(f"`{line}` exited {r['code']}: {r['output'].strip()[-300:]}")
     after = call(f"/api/lessons/{lid}/check", {})["checks"]
     bad = [c for c in after if c["status"] != "pass"]

@@ -3,7 +3,7 @@ title: Flow control
 summary: Publish faster than one queue can take, and watch RabbitMQ slow the publishers down.
 kind: experiment
 minutes: 8
-concepts: [credit-flow, flow-control]
+concepts: [credit-flow]
 assumes: [Benchmarking with PerfTest, One queue, one core]
 sources:
 - "target/plugins/rabbit_common-3.13.7/ebin/credit_flow.beam"

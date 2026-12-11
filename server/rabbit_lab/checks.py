@@ -518,21 +518,6 @@ def check_node(check: dict, b: dict, ctx: dict) -> dict:
     return result(check, PASS, check.get("pass", f"{_fmt_list([n['name'] for n in pool])} as expected."))
 
 
-def check_probe(check: dict, b: dict, ctx: dict) -> dict:
-    """The lab publishes and consumes through the cluster every 250 ms while a task runs."""
-    probe = b.get("probe")
-    if probe is None:
-        return result(check, PENDING, "The availability probe hasn't run yet.")
-    bad = []
-    if "failures" in check and probe.get("failures", 0) > check["failures"].get("max", 0):
-        bad.append(f"{probe['failures']} of {probe.get('attempts', 0)} probe messages failed")
-    if "unavailable_s" in check and probe.get("unavailable_s", 0) > check["unavailable_s"].get("max", 0):
-        bad.append(f"the probe queue was unavailable for {probe['unavailable_s']:.0f} s")
-    if bad:
-        return result(check, FAIL, "; ".join(bad).capitalize() + "." + (" " + check["hint"] if check.get("hint") else ""))
-    return result(check, PASS, check.get("pass", f"{probe.get('attempts', 0)} probe messages, {probe.get('failures', 0)} failed."))
-
-
 def check_console(check: dict, b: dict, ctx: dict) -> dict:
     """Commands the learner ran in the console: did they run it, did it work, did they look first?"""
     history = b.get("console") or []
@@ -552,7 +537,7 @@ def check_console(check: dict, b: dict, ctx: dict) -> dict:
             return result(check, FAIL, check.get("hint_order", f"You ran `{later[0]['line']}` before `{first['line']}`. Look before you act."))
     if "output_regex" in check and not any(re.search(check["output_regex"], h.get("output", "")) for h in hits):
         return result(check, FAIL, check.get("hint", "The command ran, but its output doesn't show what this step is after."))
-    return result(check, PASS, check.get("pass", f"Ran `{hits[-1]['line']}`."))
+    return result(check, PASS, check.get("pass", f"Ran `{hits[-1]['line']}`." if hits else "No such command was run."))
 
 
 def check_access(check: dict, b: dict, ctx: dict) -> dict:
@@ -602,7 +587,6 @@ CHECKS: dict[str, Callable[[dict, dict, dict], dict]] = {
     "peak": check_peak,
     "ledger": check_ledger,
     "node": check_node,
-    "probe": check_probe,
     "console": check_console,
     "access": check_access,
     "output": check_output,

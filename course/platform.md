@@ -61,7 +61,7 @@ while you write them.
 | messages, sequence, stats, events, peak | firehose trace and drained messages | `checks.py` |
 | spread, disjoint | how messages were spread over queues and consumers | `checks.py` |
 | ledger | side-effect ledger the program writes to (duplicates, losses) | `checks.py`, `ledger.py` |
-| node, probe | node state from the controller / a probe connection | `checks.py` |
+| node | node state from the controller (or a sandbox) | `checks.py` |
 | console, access | the commands the learner ran, and what a workspace user can do | `checks.py` |
 | output, exit | the program's output and exit code | `checks.py` |
 

@@ -3,7 +3,7 @@ title: More workers, same backlog
 summary: The shipping backlog keeps growing even after the team doubled the workers.
 kind: incident
 minutes: 15
-concepts: [prefetch, investigation]
+concepts: [prefetch, key-metrics]
 assumes: [Prefetch, The metrics that matter]
 tools: [victoriametrics:dashboards, victoriametrics:explore]
 incident:

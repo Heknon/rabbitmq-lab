@@ -3,7 +3,7 @@ title: Channel closed, invoices twice
 summary: Billing workers log 'channel closed' every few minutes, and some invoices go out twice.
 kind: incident
 minutes: 15
-concepts: [consumer-timeout, redelivery, idempotency, investigation]
+concepts: [consumer-timeout, redelivery, at-least-once, key-metrics]
 assumes: [Consumer timeouts, Idempotent consumers]
 tools: [victoriametrics:dashboards, victoriametrics:explore]
 incident:

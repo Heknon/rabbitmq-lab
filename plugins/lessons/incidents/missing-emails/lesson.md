@@ -3,7 +3,7 @@ title: No emails since the deploy
 summary: The email worker is up and logs nothing, but no order emails go out.
 kind: incident
 minutes: 12
-concepts: [topic-routing, bindings, unroutable, investigation]
+concepts: [topic-routing, bindings, unroutable, key-metrics]
 assumes: [Topic routing with wildcards, The metrics that matter]
 tools: [victoriametrics:dashboards, victoriametrics:explore]
 incident:

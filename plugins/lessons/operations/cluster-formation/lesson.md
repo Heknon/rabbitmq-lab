@@ -3,7 +3,7 @@ title: Forming a cluster
 summary: Three standalone nodes, one cluster. Join them by hand, the way a VM rollout does.
 kind: task
 minutes: 10
-concepts: [clustering, cluster-metadata, erlang-cookie]
+concepts: [clustering, cluster-metadata]
 assumes: [A queue lives on one node]
 workspace:
   type: sandbox

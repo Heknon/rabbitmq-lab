@@ -26,7 +26,6 @@ export default function ConsoleWorkbench({ lesson, onChecks, terminalOnly = fals
   const nodes = lesson.console?.nodes ?? (sandboxNodes.length ? sandboxNodes : meta?.nodes ?? ["rmq1"]);
   const [node, setNode] = useState<string>(nodes[0]);
   const [clusterNodes, setClusterNodes] = useState<NodeInfo[]>([]);
-  const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const open = useCallback(async (reset = false) => {
@@ -43,7 +42,10 @@ export default function ConsoleWorkbench({ lesson, onChecks, terminalOnly = fals
   }, [lesson.id, toast]);
 
   useEffect(() => { setHistory([]); setWs(null); setLine(""); void open(false); }, [lesson.id, open]);
-  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }); }, [history]);
+  // Scroll the terminal itself, not the page: scrollIntoView would also scroll the
+  // window, which on a phone jumps past the lesson text to the console.
+  const termRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { const t = termRef.current; if (t && history.length) t.scrollTop = t.scrollHeight; }, [history]);
 
   // Keep the side panel live: the workspace's vhost, or the cluster's nodes.
   useEffect(() => {
@@ -77,7 +79,7 @@ export default function ConsoleWorkbench({ lesson, onChecks, terminalOnly = fals
       setHistory((h) => [...h.slice(0, -1), { ...pending, code: 2, output: (e as Error).message }]);
     } finally {
       setRunning(false);
-      inputRef.current?.focus();
+      inputRef.current?.focus({ preventScroll: true });
     }
   };
 
@@ -112,7 +114,7 @@ export default function ConsoleWorkbench({ lesson, onChecks, terminalOnly = fals
         <button className="btn btn-ghost btn-sm" onClick={() => void open(true)} disabled={opening} title="Throw the workspace away and start this task again"><RotateCcw />Reset</button>
         {!terminalOnly && <button className="btn btn-primary btn-sm" onClick={check} disabled={checking || !ws?.ready}>{checking ? <span className="spinner" /> : <ClipboardCheck />}Check</button>}
       </div>
-      <div className="terminal" onClick={() => inputRef.current?.focus()}>
+      <div className="terminal" ref={termRef} onClick={() => inputRef.current?.focus()}>
         {opening && <div className="term-sys"><span className="spinner" /> {lesson.workspace?.type === "sandbox" ? "Starting your sandbox cluster (about 20 s)…" : "Preparing your workspace…"}</div>}
         {ws?.error && <div className="term-err">Workspace error: {ws.error}</div>}
         {ws?.ready && history.length === 0 && (
@@ -131,9 +133,8 @@ export default function ConsoleWorkbench({ lesson, onChecks, terminalOnly = fals
         <div className="term-input">
           <span className="term-prompt">{node}$</span>
           <input ref={inputRef} value={line} onChange={(e) => setLine(e.target.value)} onKeyDown={onKey} disabled={!ws?.ready || running} spellCheck={false} autoComplete="off"
-            placeholder={ws?.ready ? "rabbitmqctl list_queues -p $VHOST name messages" : ""} aria-label="Command" />
+            placeholder={!ws?.ready ? "" : ws.type === "sandbox" ? "rabbitmqctl cluster_status" : "rabbitmqctl list_queues -p $VHOST name messages"} aria-label="Command" />
         </div>
-        <div ref={endRef} />
       </div>
     </div>
   );

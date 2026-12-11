@@ -3,7 +3,7 @@ title: Orders lost after patching
 summary: After last night's restart of rmq2, some orders never reached billing.
 kind: incident
 minutes: 15
-concepts: [mirroring-policy, persistence, durability, investigation]
+concepts: [ha-policies, persistence, key-metrics]
 assumes: [Mirrored queues with a policy, Persistent messages]
 tools: [victoriametrics:dashboards, victoriametrics:explore]
 incident:

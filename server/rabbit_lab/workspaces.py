@@ -22,6 +22,7 @@ import hashlib
 import json
 import logging
 import time
+from datetime import datetime
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -66,6 +67,7 @@ class Workspace:
     history: list[dict] = field(default_factory=list)
     events: list[dict] = field(default_factory=list)
     created: float = field(default_factory=time.time)
+    used: float = field(default_factory=time.time)
     ready: bool = False
     error: str | None = None
     extra_users: list[str] = field(default_factory=list)
@@ -105,6 +107,7 @@ class Workspaces:
         async with lock:
             ws = self.items.get(key)
             if ws and ws.ready and not reset:
+                ws.used = time.time()
                 return ws
             if ws:
                 for u in ws.extra_users:
@@ -162,6 +165,7 @@ class Workspaces:
             await self.run_line(ws, line, node, record=False)
 
     async def run_line(self, ws: Workspace, line: str, node: str, lesson=None, record: bool = True) -> dict:
+        ws.used = time.time()
         line = line.strip()
         started = time.time()
         try:
@@ -256,8 +260,18 @@ class Workspaces:
     async def _lab_verb(self, ws: Workspace, argv: list[str], node: str, lesson) -> dict:
         allowed = set(((lesson.meta.get("console") or {}).get("lab") or []) if lesson else [])
         if len(argv) < 2:
-            return {"node": node, "code": 2, "output": "Usage: lab stop|start|kill|restart|disconnect|connect|pause|unpause <node>"}
+            return {"node": node, "code": 2, "output": "Usage: lab stop|start|kill|restart|disconnect|connect|pause|unpause <node>, or lab upgrade <node> <image> in a sandbox"}
         op, target = argv[0], argv[1]
+        if op == "upgrade":
+            if ws.type != "sandbox":
+                return {"node": target, "code": 2, "output": "`lab upgrade` works on sandbox nodes only."}
+            if len(argv) < 3:
+                return {"node": target, "code": 2, "output": "Usage: lab upgrade <node> <image>, e.g. lab upgrade sbx3 rabbitmq:3.13-management"}
+            try:
+                r = await self.controller.sandbox("POST", f"{ws.sandbox}/node", {"op": "upgrade", "node": target, "image": argv[2]})
+                return {"node": target, "code": 0, "output": f"{target}: stopped, replaced with {argv[2]} (same data directory and config), started. Wait for it to boot, then check it rejoined."}
+            except Exception as e:
+                return {"node": target, "code": 1, "output": f"upgrade {target} failed: {e}"}
         if ws.type != "sandbox" and op not in allowed:
             return {"node": target, "code": 2, "output": f"`lab {op}` isn't part of this lesson." + (f" You can use: {', '.join('lab ' + a for a in sorted(allowed))}." if allowed else "")}
         try:
@@ -271,6 +285,7 @@ class Workspaces:
 
     async def snapshot(self, ws: Workspace, lesson) -> dict:
         """What checks read for a task: the workspace vhost, its messages (peeked), nodes."""
+        ws.used = time.time()
         out: dict[str, Any] = {"vhost": ws.vhost, "events": ws.events, "console": ws.history}
         if ws.vhost:
             snap = await self.broker.snapshot(ws.vhost)
@@ -347,6 +362,33 @@ class Workspaces:
                     entry["version"] = v["output"].strip().splitlines()[-1]
             out.append(entry)
         return out
+
+    async def reap(self, sandbox_idle_s: float = 1200, orphan_age_s: float = 600) -> int:
+        """Delete sandbox clusters nobody has touched for a while, and ones no workspace
+        owns any more (left behind when the lab restarted). Each is three nodes' worth of memory."""
+        now = time.time()
+        gone = 0
+        for ws in list(self.items.values()):
+            if ws.sandbox and now - ws.used > sandbox_idle_s:
+                log.info("reaping idle sandbox %s (%s)", ws.sandbox, ws.lesson)
+                await self.delete(ws)
+                gone += 1
+        if self.controller:
+            owned = {ws.sandbox for ws in self.items.values() if ws.sandbox}
+            try:
+                listed = await self.controller.sandboxes()
+            except Exception:
+                return gone
+            for sb in listed:
+                try:
+                    age = now - datetime.fromisoformat(sb["created"][:26].rstrip("Z") + "+00:00").timestamp()
+                except ValueError:
+                    continue
+                if sb["sid"] not in owned and age > orphan_age_s:
+                    log.info("reaping orphaned sandbox %s", sb["sid"])
+                    await self.controller.sandbox("DELETE", sb["sid"])
+                    gone += 1
+        return gone
 
     async def delete(self, ws: Workspace) -> None:
         for u in ws.extra_users:

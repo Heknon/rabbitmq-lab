@@ -13,6 +13,7 @@ known-wrong queries must fail during it. Takes a few minutes per incident.
 from __future__ import annotations
 
 import json
+import re
 import os
 import sys
 import time
@@ -76,9 +77,10 @@ def main() -> int:
         timeline = meta["incident"]["timeline"]
         call("/api/scenario/reset", {})
         call("/api/scenario/load", {"rps": 40})
-        # As in the lesson, where the fault comes 150-420 s in: let the evidence
-        # windows (up to [2m]) forget the previous drill before sampling the baseline.
-        time.sleep(150)
+        # Let the evidence query's longest window forget the previous drill before
+        # sampling the baseline (at least 150 s, the earliest a lesson's fault comes).
+        windows = [int(n) * {"s": 1, "m": 60, "h": 3600}[u] for n, u in re.findall(r"\[(\d+)([smh])\]", SOLUTIONS[slug])]
+        time.sleep(max([150, *windows]) + 10)
         baseline = answer(slug, SOLUTIONS[slug])
         fault_i = next(i for i, s in enumerate(timeline) if s.get("fault"))
         for step in timeline[:fault_i]:

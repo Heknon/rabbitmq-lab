@@ -3,7 +3,7 @@ title: The memory watermark on a VM
 summary: Set the memory high watermark so the node blocks publishers before the OS kills it.
 kind: config
 minutes: 8
-concepts: [memory-watermark, flow-control]
+concepts: [memory-watermark, credit-flow]
 assumes: [The cluster]
 sandbox:
   image: rabbitmq:3.13-management

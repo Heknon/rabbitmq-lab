@@ -3,7 +3,7 @@ title: Billing is busy doing nothing
 summary: Billing workers are at full speed, but the billing queue keeps growing.
 kind: incident
 minutes: 15
-concepts: [poison-messages, redelivery, investigation]
+concepts: [poison-messages, redelivery, key-metrics]
 assumes: [Poison messages, The metrics that matter]
 tools: [victoriametrics:dashboards, victoriametrics:explore]
 incident:

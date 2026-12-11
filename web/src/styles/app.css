@@ -180,6 +180,7 @@ input[type="range"] { accent-color: var(--accent); width: 100%; }
 .prose a { color: var(--info); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--info) 40%, transparent); text-underline-offset: 3px; }
 .prose :not(pre) > code { padding: 1px 5px; border-radius: 4px; background: var(--surface-3); font-size: 0.86em; color: var(--text); border: 1px solid var(--border); overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .prose pre { margin: 0 0 16px; padding: 12px 14px; border-radius: var(--radius); background: var(--code-bg); border: 1px solid var(--border); overflow-x: auto; font-size: 12.5px; line-height: 1.6; }
+.prose td:first-child code { white-space: nowrap; }
 .prose table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 16px; font-size: 13.5px; }
 .prose th, .prose td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
 .prose th { font-weight: 600; color: var(--text-2); font-size: 12px; }

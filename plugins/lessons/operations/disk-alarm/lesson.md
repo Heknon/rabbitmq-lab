@@ -3,7 +3,7 @@ title: The disk alarm
 summary: Raise one node's free-disk limit above what it has, and see the cluster stop accepting messages.
 kind: experiment
 minutes: 10
-concepts: [disk-alarm, resource-alarms]
+concepts: [disk-alarm, connection-blocked]
 assumes: [The memory alarm]
 sources:
 - "cmd:rabbitmqctl set_disk_free_limit"

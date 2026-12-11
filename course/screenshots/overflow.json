@@ -1,0 +1,1002 @@
+[
+  {
+    "name": "home",
+    "url": "http://localhost:8000/",
+    "width": 390,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/home-390-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "home",
+    "url": "http://localhost:8000/",
+    "width": 390,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/home-390-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "home",
+    "url": "http://localhost:8000/",
+    "width": 768,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/home-768-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "home",
+    "url": "http://localhost:8000/",
+    "width": 768,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/home-768-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "home",
+    "url": "http://localhost:8000/",
+    "width": 1024,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/home-1024-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "home",
+    "url": "http://localhost:8000/",
+    "width": 1024,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/home-1024-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "home",
+    "url": "http://localhost:8000/",
+    "width": 1280,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/home-1280-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "home",
+    "url": "http://localhost:8000/",
+    "width": 1280,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/home-1280-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "home",
+    "url": "http://localhost:8000/",
+    "width": 1440,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/home-1440-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "home",
+    "url": "http://localhost:8000/",
+    "width": 1440,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/home-1440-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "code",
+    "url": "http://localhost:8000/learn/amqp/first-message",
+    "width": 390,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/code-390-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "code",
+    "url": "http://localhost:8000/learn/amqp/first-message",
+    "width": 390,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/code-390-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "code",
+    "url": "http://localhost:8000/learn/amqp/first-message",
+    "width": 768,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/code-768-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "code",
+    "url": "http://localhost:8000/learn/amqp/first-message",
+    "width": 768,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/code-768-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "code",
+    "url": "http://localhost:8000/learn/amqp/first-message",
+    "width": 1024,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/code-1024-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "code",
+    "url": "http://localhost:8000/learn/amqp/first-message",
+    "width": 1024,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/code-1024-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "code",
+    "url": "http://localhost:8000/learn/amqp/first-message",
+    "width": 1280,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/code-1280-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "code",
+    "url": "http://localhost:8000/learn/amqp/first-message",
+    "width": 1280,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/code-1280-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "code",
+    "url": "http://localhost:8000/learn/amqp/first-message",
+    "width": 1440,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/code-1440-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "code",
+    "url": "http://localhost:8000/learn/amqp/first-message",
+    "width": 1440,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/code-1440-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "task",
+    "url": "http://localhost:8000/learn/classic-queues/mirroring-policy",
+    "width": 390,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/task-390-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "task",
+    "url": "http://localhost:8000/learn/classic-queues/mirroring-policy",
+    "width": 390,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/task-390-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "task",
+    "url": "http://localhost:8000/learn/classic-queues/mirroring-policy",
+    "width": 768,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/task-768-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "task",
+    "url": "http://localhost:8000/learn/classic-queues/mirroring-policy",
+    "width": 768,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/task-768-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "task",
+    "url": "http://localhost:8000/learn/classic-queues/mirroring-policy",
+    "width": 1024,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/task-1024-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "task",
+    "url": "http://localhost:8000/learn/classic-queues/mirroring-policy",
+    "width": 1024,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/task-1024-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "task",
+    "url": "http://localhost:8000/learn/classic-queues/mirroring-policy",
+    "width": 1280,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/task-1280-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "task",
+    "url": "http://localhost:8000/learn/classic-queues/mirroring-policy",
+    "width": 1280,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/task-1280-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "task",
+    "url": "http://localhost:8000/learn/classic-queues/mirroring-policy",
+    "width": 1440,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/task-1440-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "task",
+    "url": "http://localhost:8000/learn/classic-queues/mirroring-policy",
+    "width": 1440,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/task-1440-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "sandbox",
+    "url": "http://localhost:8000/learn/operations/cluster-formation",
+    "width": 390,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/sandbox-390-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "sandbox",
+    "url": "http://localhost:8000/learn/operations/cluster-formation",
+    "width": 390,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/sandbox-390-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "sandbox",
+    "url": "http://localhost:8000/learn/operations/cluster-formation",
+    "width": 768,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/sandbox-768-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "sandbox",
+    "url": "http://localhost:8000/learn/operations/cluster-formation",
+    "width": 768,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/sandbox-768-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "sandbox",
+    "url": "http://localhost:8000/learn/operations/cluster-formation",
+    "width": 1024,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/sandbox-1024-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "sandbox",
+    "url": "http://localhost:8000/learn/operations/cluster-formation",
+    "width": 1024,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/sandbox-1024-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "sandbox",
+    "url": "http://localhost:8000/learn/operations/cluster-formation",
+    "width": 1280,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/sandbox-1280-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "sandbox",
+    "url": "http://localhost:8000/learn/operations/cluster-formation",
+    "width": 1280,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/sandbox-1280-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "sandbox",
+    "url": "http://localhost:8000/learn/operations/cluster-formation",
+    "width": 1440,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/sandbox-1440-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "sandbox",
+    "url": "http://localhost:8000/learn/operations/cluster-formation",
+    "width": 1440,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/sandbox-1440-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "config",
+    "url": "http://localhost:8000/learn/operations/memory-watermark",
+    "width": 390,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/config-390-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "config",
+    "url": "http://localhost:8000/learn/operations/memory-watermark",
+    "width": 390,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/config-390-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "config",
+    "url": "http://localhost:8000/learn/operations/memory-watermark",
+    "width": 768,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/config-768-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "config",
+    "url": "http://localhost:8000/learn/operations/memory-watermark",
+    "width": 768,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/config-768-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "config",
+    "url": "http://localhost:8000/learn/operations/memory-watermark",
+    "width": 1024,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/config-1024-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "config",
+    "url": "http://localhost:8000/learn/operations/memory-watermark",
+    "width": 1024,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/config-1024-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "config",
+    "url": "http://localhost:8000/learn/operations/memory-watermark",
+    "width": 1280,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/config-1280-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "config",
+    "url": "http://localhost:8000/learn/operations/memory-watermark",
+    "width": 1280,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/config-1280-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "config",
+    "url": "http://localhost:8000/learn/operations/memory-watermark",
+    "width": 1440,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/config-1440-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "config",
+    "url": "http://localhost:8000/learn/operations/memory-watermark",
+    "width": 1440,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/config-1440-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "query",
+    "url": "http://localhost:8000/learn/observing/queue-health",
+    "width": 390,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/query-390-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "query",
+    "url": "http://localhost:8000/learn/observing/queue-health",
+    "width": 390,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/query-390-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "query",
+    "url": "http://localhost:8000/learn/observing/queue-health",
+    "width": 768,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/query-768-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "query",
+    "url": "http://localhost:8000/learn/observing/queue-health",
+    "width": 768,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/query-768-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "query",
+    "url": "http://localhost:8000/learn/observing/queue-health",
+    "width": 1024,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/query-1024-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "query",
+    "url": "http://localhost:8000/learn/observing/queue-health",
+    "width": 1024,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/query-1024-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "query",
+    "url": "http://localhost:8000/learn/observing/queue-health",
+    "width": 1280,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/query-1280-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "query",
+    "url": "http://localhost:8000/learn/observing/queue-health",
+    "width": 1280,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/query-1280-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "query",
+    "url": "http://localhost:8000/learn/observing/queue-health",
+    "width": 1440,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/query-1440-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "query",
+    "url": "http://localhost:8000/learn/observing/queue-health",
+    "width": 1440,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/query-1440-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "quiz",
+    "url": "http://localhost:8000/learn/observing/logs",
+    "width": 390,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/quiz-390-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "quiz",
+    "url": "http://localhost:8000/learn/observing/logs",
+    "width": 390,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/quiz-390-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "quiz",
+    "url": "http://localhost:8000/learn/observing/logs",
+    "width": 768,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/quiz-768-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "quiz",
+    "url": "http://localhost:8000/learn/observing/logs",
+    "width": 768,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/quiz-768-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "quiz",
+    "url": "http://localhost:8000/learn/observing/logs",
+    "width": 1024,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/quiz-1024-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "quiz",
+    "url": "http://localhost:8000/learn/observing/logs",
+    "width": 1024,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/quiz-1024-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "quiz",
+    "url": "http://localhost:8000/learn/observing/logs",
+    "width": 1280,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/quiz-1280-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "quiz",
+    "url": "http://localhost:8000/learn/observing/logs",
+    "width": 1280,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/quiz-1280-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "quiz",
+    "url": "http://localhost:8000/learn/observing/logs",
+    "width": 1440,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/quiz-1440-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "quiz",
+    "url": "http://localhost:8000/learn/observing/logs",
+    "width": 1440,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/quiz-1440-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "experiment",
+    "url": "http://localhost:8000/learn/classic-queues/failover",
+    "width": 390,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/experiment-390-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "experiment",
+    "url": "http://localhost:8000/learn/classic-queues/failover",
+    "width": 390,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/experiment-390-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "experiment",
+    "url": "http://localhost:8000/learn/classic-queues/failover",
+    "width": 768,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/experiment-768-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "experiment",
+    "url": "http://localhost:8000/learn/classic-queues/failover",
+    "width": 768,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/experiment-768-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "experiment",
+    "url": "http://localhost:8000/learn/classic-queues/failover",
+    "width": 1024,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/experiment-1024-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "experiment",
+    "url": "http://localhost:8000/learn/classic-queues/failover",
+    "width": 1024,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/experiment-1024-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "experiment",
+    "url": "http://localhost:8000/learn/classic-queues/failover",
+    "width": 1280,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/experiment-1280-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "experiment",
+    "url": "http://localhost:8000/learn/classic-queues/failover",
+    "width": 1280,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/experiment-1280-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "experiment",
+    "url": "http://localhost:8000/learn/classic-queues/failover",
+    "width": 1440,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/experiment-1440-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "experiment",
+    "url": "http://localhost:8000/learn/classic-queues/failover",
+    "width": 1440,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/experiment-1440-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "incident",
+    "url": "http://localhost:8000/learn/incidents/poison-pill",
+    "width": 390,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/incident-390-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "incident",
+    "url": "http://localhost:8000/learn/incidents/poison-pill",
+    "width": 390,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/incident-390-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "incident",
+    "url": "http://localhost:8000/learn/incidents/poison-pill",
+    "width": 768,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/incident-768-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "incident",
+    "url": "http://localhost:8000/learn/incidents/poison-pill",
+    "width": 768,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/incident-768-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "incident",
+    "url": "http://localhost:8000/learn/incidents/poison-pill",
+    "width": 1024,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/incident-1024-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "incident",
+    "url": "http://localhost:8000/learn/incidents/poison-pill",
+    "width": 1024,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/incident-1024-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "incident",
+    "url": "http://localhost:8000/learn/incidents/poison-pill",
+    "width": 1280,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/incident-1280-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "incident",
+    "url": "http://localhost:8000/learn/incidents/poison-pill",
+    "width": 1280,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/incident-1280-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "incident",
+    "url": "http://localhost:8000/learn/incidents/poison-pill",
+    "width": 1440,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/incident-1440-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "incident",
+    "url": "http://localhost:8000/learn/incidents/poison-pill",
+    "width": 1440,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/incident-1440-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "stack",
+    "url": "http://localhost:8000/stack",
+    "width": 390,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/stack-390-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "stack",
+    "url": "http://localhost:8000/stack",
+    "width": 390,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/stack-390-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "stack",
+    "url": "http://localhost:8000/stack",
+    "width": 768,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/stack-768-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "stack",
+    "url": "http://localhost:8000/stack",
+    "width": 768,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/stack-768-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "stack",
+    "url": "http://localhost:8000/stack",
+    "width": 1024,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/stack-1024-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "stack",
+    "url": "http://localhost:8000/stack",
+    "width": 1024,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/stack-1024-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "stack",
+    "url": "http://localhost:8000/stack",
+    "width": 1280,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/stack-1280-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "stack",
+    "url": "http://localhost:8000/stack",
+    "width": 1280,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/stack-1280-light.png",
+    "overflow": 0
+  },
+  {
+    "name": "stack",
+    "url": "http://localhost:8000/stack",
+    "width": 1440,
+    "height": 900,
+    "theme": "dark",
+    "wait": 3000,
+    "path": "course/screenshots/stack-1440-dark.png",
+    "overflow": 0
+  },
+  {
+    "name": "stack",
+    "url": "http://localhost:8000/stack",
+    "width": 1440,
+    "height": 900,
+    "theme": "light",
+    "wait": 3000,
+    "path": "course/screenshots/stack-1440-light.png",
+    "overflow": 0
+  }
+]
