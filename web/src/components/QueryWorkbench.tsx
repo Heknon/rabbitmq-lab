@@ -11,9 +11,8 @@ import { BackendLogo, Empty, Split } from "./ui";
 
 const LANG_LABEL: Record<string, string> = { metricsql: "MetricsQL", promql: "PromQL", esql: "ES|QL", logsql: "LogsQL" };
 const PLACEHOLDER: Record<string, string> = {
-  metricsql: "rate(http_server_request_duration_seconds_count[1m])",
-  esql: "FROM traces-apm* | LIMIT 10",
-  logsql: "_time:15m error | stats by (service.name) count()",
+  metricsql: "sum by (queue) (rabbitmq_detailed_queue_messages_ready)",
+  promql: "sum by (queue) (rabbitmq_detailed_queue_messages_ready)",
 };
 const RANGES = [{ s: 300, l: "5m" }, { s: 900, l: "15m" }, { s: 3600, l: "1h" }];
 

@@ -33,7 +33,7 @@ async function overflow(page) {
 
       // Code lesson after a run.
       await page.goto(`${base}/learn/amqp/first-message`, { waitUntil: "networkidle" });
-      await page.locator(".cm-content").first().click();
+      await page.locator(".cm-content").first().click({ force: true });
       await page.keyboard.press("Control+Enter");
       await page.waitForSelector(".run-status.ok, .run-status.err", { timeout: 60000 }).catch(() => {});
       await page.waitForTimeout(1500);
@@ -45,7 +45,7 @@ async function overflow(page) {
 
       // Query lesson after a run.
       await page.goto(`${base}/learn/observing/queue-health`, { waitUntil: "networkidle" });
-      await page.locator(".cm-content").first().click();
+      await page.locator(".cm-content").first().click({ force: true });
       await page.keyboard.press("Control+Enter");
       await page.waitForTimeout(3000);
       await shot("query-after-run");
