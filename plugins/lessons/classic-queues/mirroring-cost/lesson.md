@@ -59,6 +59,9 @@ quiz:
     - {id: nosync, label: "`all` never needs to synchronise"}
     answer: same-safety
     explanation: Consumers never read from mirrors; all traffic goes through the leader. Extra mirrors add cost, not read capacity.
+sources:
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_mirror_queue_master.beam"
+- "course/evidence/node_failure.mirror.out"
 ---
 
 Mirroring isn't free. With a mirror, the leader sends every publish (and

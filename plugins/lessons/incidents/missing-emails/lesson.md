@@ -62,6 +62,9 @@ quiz:
     must_match:
     - pattern: \b(rate|increase|irate)\s*\(
       message: Counters only go up; take their `rate()` over a short window.
+sources:
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_exchange_type_topic.beam"
+- "metric:rabbitmq_global_messages_unroutable_dropped_total"
 ---
 
 **#notifications, 14:20**: *"no order emails since the 14:00 deploy. The email

@@ -62,6 +62,9 @@ quiz:
     mistakes:
     - pattern: ready
       message: Ready messages are the ones nobody holds yet. Look at the other half of the backlog.
+sources:
+- "metric:rabbitmq_queue_consumer_capacity"
+- "plugins/scenarios/pipeline/app.py"
 ---
 
 **#shipping, 11:15**: *"backlog keeps growing. We doubled the workers an hour

@@ -52,6 +52,9 @@ hints:
 - "`channel.exchange_declare('orders', exchange_type='x-consistent-hash', durable=True)`"
 - "`channel.queue_bind(f'orders.{n}', 'orders', routing_key='1')` for n in 1..4: equal weights."
 - "Publish with `routing_key=f'customer-{c}'`. A routing key that's the same for every message sends everything to one queue."
+sources:
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_amqqueue_process.beam"
+- "course/evidence/spike2.py"
 ---
 
 One classic queue tops out at one core. When a single stream of messages

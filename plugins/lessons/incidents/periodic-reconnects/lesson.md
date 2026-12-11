@@ -62,6 +62,10 @@ quiz:
     hint: The pipeline counts orders it processed twice.
     placeholder: sum(increase(pipeline_duplicates_total{role="billing"}[5m]))
     explanation: Every one of those is an invoice sent twice.
+sources:
+- "target/plugins/rabbit-3.13.7/priv/schema/rabbit.schema#heartbeat"
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_reader.beam"
+- "metric:rabbitmq_connections_opened_total"
 ---
 
 **#billing, 16:40**: *"workers log 'channel closed' every few minutes, and some

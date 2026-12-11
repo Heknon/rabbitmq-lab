@@ -41,6 +41,10 @@ hints:
 - "`rabbitmqctl set_policy -p $VHOST --apply-to queues <name> <pattern> <json>`"
 - "The definition: `{\"ha-mode\":\"exactly\",\"ha-params\":2,\"ha-sync-mode\":\"automatic\"}`"
 - "`rabbitmqctl set_policy -p $VHOST --apply-to queues ha-orders '^orders\\.' '{\"ha-mode\":\"exactly\",\"ha-params\":2,\"ha-sync-mode\":\"automatic\"}'`"
+sources:
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_mirror_queue_mode_exactly.beam"
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_policy.beam"
+- "cmd:rabbitmqctl set_policy"
 ---
 
 In 3.x, a classic queue can be **mirrored**: a *leader* on one node (the

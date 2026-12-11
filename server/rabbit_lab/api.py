@@ -841,12 +841,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def reset_scenario() -> dict:
         s = scenario_or_404()
         scenario_changes.clear()
+        # Every service, the load generator included: in the pipeline, `orders` is
+        # both the load generator and a fault target (routing key, transient, HA policy).
         for svc in s.services():
-            if svc["role"] != "loadgen":
-                try:
-                    await http.post(svc["url"].rstrip("/") + "/_chaos", json={"reset": True})
-                except httpx.HTTPError:
-                    pass
+            try:
+                await http.post(svc["url"].rstrip("/") + "/_chaos", json={"reset": True})
+            except httpx.HTTPError as e:
+                log.warning("could not reset %s: %s", svc["id"], e)
         return {"ok": True}
 
     # ------------------------------------------------------------ experiments & incidents

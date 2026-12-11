@@ -44,6 +44,9 @@ hints:
 - "Leaders were all declared on rmq1. Mirrors don't spread load: every publish, delivery and ack for a queue goes through its leader."
 - "`rabbitmq-queues rebalance classic` moves leaders onto the nodes with the fewest."
 - "`rabbitmq-queues rebalance classic --vhost-pattern \"^$VHOST$\"`"
+sources:
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_queue_location_min_masters.beam"
+- "cmd:rabbitmq-queues rebalance"
 ---
 
 Every operation on a mirrored queue goes through its **leader**: mirrors

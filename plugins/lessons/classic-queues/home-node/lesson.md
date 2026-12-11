@@ -47,10 +47,10 @@ quiz:
   - id: metadata
     prompt: While rmq3 was down, could a client on rmq1 still see that a queue named `shipping` exists?
     options:
-    - {id: yes, label: "Yes: queue definitions are cluster metadata, replicated to every node; only the queue's process and messages live on rmq3"}
-    - {id: no, label: "No: the queue disappears from the cluster until rmq3 returns"}
+    - {id: "yes", label: "Yes: queue definitions are cluster metadata, replicated to every node; only the queue's process and messages live on rmq3"}
+    - {id: "no", label: "No: the queue disappears from the cluster until rmq3 returns"}
     - {id: moved, label: "Yes, because the cluster moved it to rmq1"}
-    answer: yes
+    answer: "yes"
     explanation: >-
       Exchanges, bindings, users, policies and queue *definitions* are on
       every node. A classic queue's *process* and *messages* are on one node.
@@ -65,6 +65,10 @@ quiz:
     - {id: moved, label: They were delivered from rmq1 meanwhile}
     answer: back
     explanation: "A durable queue's persistent messages are on rmq3's disk. They return with the node, after the downtime. Orders routed to `shipping` while it was down had nowhere to go."
+sources:
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_queue_location.beam"
+- "target/plugins/rabbit-3.13.7/priv/schema/rabbit.schema#queue_master_locator"
+- "course/evidence/node_failure.py"
 ---
 
 Every classic queue lives on **one node**: its Erlang process and its

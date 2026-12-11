@@ -59,6 +59,9 @@ quiz:
     - {id: bigger, label: A bigger VM would let the queue go faster}
     answer: ceiling
     explanation: Node CPU is the average over all cores. A queue pinned at one core shows as a fraction of the total. Look at the queue's own reductions, or try a second queue.
+sources:
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_amqqueue_process.beam"
+- "course/evidence/spike.out"
 ---
 
 How fast can one classic queue go? Each queue is **one Erlang process**, and

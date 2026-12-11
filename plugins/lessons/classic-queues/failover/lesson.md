@@ -63,6 +63,10 @@ quiz:
     - {id: closed, label: Their connections were closed by the broker}
     answer: cancel
     explanation: A consumer can ask for a `basic.cancel` notification on failover so it re-consumes deliberately. Either way, expect redelivered messages after a failover and make the handler idempotent.
+sources:
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_mirror_queue_slave.beam"
+- "course/evidence/node_failure.mirror.out"
+- "course/evidence/node_failure.plain.out"
 ---
 
 The pipeline's queues are mirrored with `exactly 2`: each has a leader and

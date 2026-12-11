@@ -65,6 +65,10 @@ quiz:
     hint: "`rabbitmq_alarms_memory_used_watermark` is 1 on a node with the alarm."
     placeholder: max by (node) (...)
     explanation: That's the alarm that blocks every publisher.
+sources:
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_alarm.beam"
+- "metric:rabbitmq_alarms_memory_used_watermark"
+- "course/evidence/alarms_and_defaults.py"
 ---
 
 **#orders-api, 15:03**: *"checkout requests time out. RabbitMQ's consumers are

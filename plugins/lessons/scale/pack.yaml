@@ -12,7 +12,7 @@ modules:
     title: Throughput
     description: Confirms, prefetch and acks tuned for rate, not just correctness.
     assumes: [Publisher confirms, Prefetch and fair dispatch]
-    lessons: [confirm-windows, prefetch-and-acks]
+    lessons: [perf-test, confirm-windows, prefetch-and-acks, credit-flow, message-size]
   - id: connections
     title: Connections and channels at scale
     description: Long-lived connections, closed channels, and spreading clients over the nodes.
@@ -22,4 +22,4 @@ modules:
     title: Capacity
     description: Sizing memory and disk for the backlog a consumer outage leaves behind.
     assumes: [The memory watermark on a VM]
-    lessons: [capacity-plan]
+    lessons: [backlog-headroom, capacity-plan]

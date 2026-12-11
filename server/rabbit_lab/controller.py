@@ -251,6 +251,10 @@ def create_controller_app():
             for c in nodes():
                 run_exec(c, ["rabbitmqctl", "eval", f"application:set_env(rabbit, consumer_timeout, {int(body['consumer_timeout_ms'])})."])
             faults["consumer_timeout_ms"] = body["consumer_timeout_ms"]
+            # A channel reads consumer_timeout when it opens, so the change reaches
+            # only new channels: close the pipeline's connections, as the rolling
+            # restart that ships such a config change would, and let them reconnect.
+            ctl("rmq1", "close_all_connections", "-p", "pipeline", "config change")
         return stats()
 
     def heal() -> None:

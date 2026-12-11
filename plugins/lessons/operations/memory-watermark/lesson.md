@@ -34,6 +34,10 @@ hints:
 - "`rabbitmq-diagnostics status` shows `vm_memory_high_watermark_limit`: the byte count at which the alarm fires."
 - "`total_memory_available_override_value = 768MB` tells the node how much memory it may assume."
 - "Add `vm_memory_high_watermark.relative = 0.5` and the limit becomes 384 MiB."
+sources:
+- "target/plugins/rabbit-3.13.7/priv/schema/rabbit.schema#vm_memory_high_watermark.relative"
+- "metric:rabbitmq_resident_memory_limit_bytes"
+- "deploy/rabbitmq/rabbitmq.conf"
 ---
 
 When a node's memory use crosses the **high watermark**, it raises a memory

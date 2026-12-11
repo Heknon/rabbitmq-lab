@@ -1,6 +1,6 @@
 ---
 title: A cluster dashboard
-summary: Build the on-call dashboard: traffic, failures, backlog and headroom, one screen.
+summary: "Build the on-call dashboard: traffic, failures, backlog and headroom, one screen."
 kind: task
 minutes: 15
 concepts: [broker-red-use, key-metrics]

@@ -34,6 +34,10 @@ hints:
 - "`rabbitmq_detailed_queue_messages` has one series per queue, labelled `vhost` and `queue`."
 - "`topk(1, expr)` keeps the series with the highest value."
 - "Answer: `topk(1, sum by (queue) (rabbitmq_detailed_queue_messages{vhost=\"pipeline\"}))`"
+sources:
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_classic_queue_store_v2.beam"
+- "metric:rabbitmq_queue_messages_bytes"
+- "metric:rabbitmq_queue_messages_paged_out"
 ---
 
 RabbitMQ is happiest when queues are **short**: messages arrive and are

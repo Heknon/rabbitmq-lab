@@ -41,6 +41,10 @@ hints:
 - "`rabbitmqctl set_policy -p $VHOST --apply-to queues cqv2 '.*' '{\"queue-version\":2}'` converts every queue that doesn't pin its own version."
 - "Check with `rabbitmqctl list_queues -p $VHOST name arguments messages`, then look at the queue's page in the management UI: *Features* shows the version."
 - "A dynamic shovel moves messages: `rabbitmqctl set_parameter -p $VHOST shovel move-audit '{\"src-uri\":\"amqp:///$VHOST\",\"src-queue\":\"audit\",\"dest-uri\":\"amqp:///$VHOST\",\"dest-queue\":\"audit.v2\",\"src-delete-after\":\"queue-length\"}'`"
+sources:
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_classic_queue_index_v2.beam"
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_classic_queue_store_v2.beam"
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_variable_queue.beam"
 ---
 
 A classic queue stores its messages in one of two formats:

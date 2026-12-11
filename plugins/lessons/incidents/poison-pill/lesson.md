@@ -67,6 +67,9 @@ quiz:
     mistakes:
     - pattern: pipeline_
       message: That's the application's own counter. Show it from the broker's side, which you'd have even if the app had no metrics.
+sources:
+- "metric:rabbitmq_global_messages_redelivered_total"
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_dead_letter.beam"
 ---
 
 **#billing-oncall, 10:42**: *"billing workers are at 100% CPU but the queue

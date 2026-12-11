@@ -38,6 +38,9 @@ hints:
 - "Pick the node with the console's node selector, or put `@sbx2` in front of a command."
 - "`join_cluster` refuses to run while the app is running: `stop_app` first. `reset` wipes the node's own data so it can take the cluster's."
 - "On sbx2, then on sbx3: `rabbitmqctl stop_app`, `rabbitmqctl reset`, `rabbitmqctl join_cluster rabbit@sbx1`, `rabbitmqctl start_app`."
+sources:
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_peer_discovery_classic_config.beam"
+- "cmd:rabbitmqctl join_cluster"
 ---
 
 A RabbitMQ **cluster** is a group of nodes that share metadata: users,

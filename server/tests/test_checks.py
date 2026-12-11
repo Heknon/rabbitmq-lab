@@ -1,149 +1,121 @@
 from rabbit_lab import checks
 
 
-def span(name, parent=None, sid="s1", **kw):
-    base = {"trace_id": "t1", "span_id": sid, "parent_span_id": parent, "name": name, "kind": "internal", "duration_ms": 5,
-            "status": {"code": "unset", "message": ""}, "attributes": {}, "events": [], "links": [], "resource": {}, "service": "svc"}
-    return base | kw
-
-
-def run(check, spans=(), metrics=(), logs=(), **ctx):
+def run(check, broker=None, **ctx):
     check = {"id": "c"} | check
-    return checks.evaluate([check], {"spans": list(spans), "metrics": list(metrics), "logs": list(logs)}, ctx)[0]
+    return checks.evaluate([check], broker or {}, ctx)[0]
 
 
-def test_span_name_suggestion():
-    r = run({"type": "span", "where": {"name": "say-hello"}}, [span("say_hello")])
-    assert r["status"] == "fail" and "say_hello" in r["detail"]
+def snap(**kw):
+    return {"snapshot": {"queues": [], "exchanges": [], "bindings": [], "policies": [], "stats": {}} | kw}
 
 
-def test_span_parent_and_attributes():
-    spans = [span("process", sid="a"), span("inner", parent="a", sid="b", attributes={"n": 3})]
-    assert run({"type": "span", "where": {"name": "inner", "parent": "process", "attributes": {"n": {"gte": 2}}}}, spans)["status"] == "pass"
-    r = run({"type": "span", "where": {"name": "process", "parent": "inner"}}, spans)
-    assert r["status"] == "fail" and "no parent" in r["detail"]
+def pub(user="u", queues=("q",), mode=1):
+    return {"kind": "publish", "user": user, "routed_queues": list(queues), "delivery_mode": mode, "redelivered": False}
 
 
-def test_trace_services():
-    spans = [span("a", sid="a"), span("b", parent="a", sid="b", service="other")]
-    assert run({"type": "trace", "services": {"min": 2}}, spans)["status"] == "pass"
+def dlv(user="u", redelivered=False):
+    return {"kind": "deliver", "user": user, "routed_queues": [], "redelivered": redelivered}
 
 
-def test_metric_cardinality():
-    m = {"name": "api.requests", "unit": "", "instrument": "counter", "series": [{"attributes": {"user.id": str(i)}, "value": 1} for i in range(10)]}
-    r = run({"type": "metric", "name": "api.requests", "series": {"max": 6}}, metrics=[m])
-    assert r["status"] == "fail" and "10 time series" in r["detail"]
-
-
-def test_log_uncorrelated():
-    logs = [{"body": "x", "severity_text": "INFO", "attributes": {}, "trace_id": None, "span_id": None}]
-    assert run({"type": "log", "correlated": False, "count": {"max": 0}}, logs=logs)["status"] == "fail"
+def test_queue_suggests_close_name():
+    b = snap(queues=[{"name": "orders", "durable": True}])
+    r = run({"type": "queue", "where": {"name": "order"}}, b)
+    assert r["status"] == "fail" and "orders" in r["detail"]
+    assert run({"type": "queue", "where": {"name": "orders", "durable": True}}, b)["status"] == "pass"
 
 
 def test_pending_while_collecting():
-    assert run({"type": "span", "where": {"name": "x"}}, collecting=True)["status"] == "pending"
+    assert run({"type": "queue", "where": {"name": "x"}}, snap(), collecting=True)["status"] == "pending"
 
 
-def test_map_external_dependencies_and_peer_service():
-    def get(sid, host, peer=None):
-        attrs = {"server.address": host} | ({"peer.service": peer} if peer else {})
-        return span("GET", sid=sid, kind="client", service="price-fetcher", attributes=attrs)
-    by_host = [get("a", "eu.prices.example"), get("b", "us.prices.example")]
-    r = run({"type": "map", "edge": {"from": "price-fetcher", "to": "price-api"}}, by_host)
-    assert r["status"] == "fail" and "eu.prices.example" in r["detail"]
-    assert run({"type": "map", "nodes_absent": ["eu.prices.example"]}, by_host)["status"] == "fail"
-    named = [get("a", "eu.prices.example", "price-api"), get("b", "us.prices.example", "price-api")]
-    assert run({"type": "map", "edge": {"from": "price-fetcher", "to": "price-api", "external": True, "calls": 2},
-                "nodes_absent": ["eu.prices.example", "us.prices.example"]}, named)["status"] == "pass"
+def test_binding_route_hint_explains_topic_words():
+    b = snap(queues=[{"name": "eu"}], bindings=[{"source": "orders", "destination": "eu", "routing_key": "order.*", "destination_type": "queue"}])
+    r = run({"type": "binding", "where": {"source": "orders", "destination": "eu", "routing_key": "order.#"}, "routes": {"key": "order.eu.created", "to": "eu"}}, b)
+    assert r["status"] == "fail" and "matches none" in r["detail"]
 
 
-def test_map_instrumented_callee_and_same_service_server_span():
-    client = span("GET", sid="c", kind="client", service="price-fetcher", attributes={"server.address": "api"})
-    same = span("handle", sid="s", parent="c", kind="server", service="price-fetcher")
-    r = run({"type": "map", "edge": {"from": "price-fetcher", "to": "price-api", "external": False}}, [client, same])
-    assert r["status"] == "fail"  # a server span in the caller's own service isn't a dependency
-    other = span("handle", sid="s", parent="c", kind="server", service="price-api")
-    assert run({"type": "map", "edge": {"from": "price-fetcher", "to": "price-api", "external": False}}, [client, other])["status"] == "pass"
-    dashed = run({"type": "map", "edge": {"from": "price-fetcher", "to": "api", "external": False}}, [client])
-    assert dashed["status"] == "fail" and "dashed" in dashed["detail"]
+def test_topic_match():
+    assert checks._topic_match("order.#", "order")
+    assert checks._topic_match("order.#", "order.eu.created")
+    assert checks._topic_match("*.created", "order.created")
+    assert not checks._topic_match("order.*", "order.eu.created")
+    assert checks._topic_match("#.created", "a.b.created")
 
 
-def test_map_producer_names_its_queue():
-    p = span("send price-updates", sid="p", kind="producer", service="price-fetcher", attributes={"messaging.destination.name": "price-updates"})
-    assert run({"type": "map", "edge": {"from": "price-fetcher", "to": "price-updates"}}, [p])["status"] == "pass"
-    unnamed = span("send price-updates", sid="p", kind="producer", service="price-fetcher")
-    assert checks.service_map([unnamed])["edges"][0]["to"] == "price-updates"
+def test_policy_applies_to_highest_priority():
+    b = snap(policies=[{"name": "ha", "pattern": "^orders"}], queues=[{"name": "orders", "policy": "other"}, {"name": "audit", "policy": "ha"}])
+    r = run({"type": "policy", "where": {"name": "ha"}, "applies_to": ["orders"]}, b)
+    assert r["status"] == "fail" and "highest priority" in r["detail"]
+    r = run({"type": "policy", "where": {"name": "ha"}, "not_applies_to": ["audit"]}, b)
+    assert r["status"] == "fail" and "broader" in r["detail"]
 
 
-def test_intellisense_completes_and_documents_otel():
-    import asyncio
-
-    from rabbit_lab import intellisense
-
-    if not intellisense.available():
-        return
-    code = "from opentelemetry import trace\ntracer = trace.get_tracer('x')\nwith tracer.start_as_current_span('a') as span:\n    span.set_"
-    res = asyncio.run(intellisense.complete(code, len(code)))
-    labels = [i["label"] for i in res["items"]]
-    assert "set_attribute" in labels and res["from"] == len(code) - len("set_")
-    item = next(i for i in res["items"] if i["label"] == "set_attribute")
-    assert "key: str" in item["detail"] and item["doc"]
-    call = code.replace("span.set_", "span.set_attribute('k', ")
-    sig = asyncio.run(intellisense.signatures(call, len(call)))
-    assert sig["name"] == "set_attribute" and sig["index"] == 1 and sig["params"][sig["index"]].startswith("value")
-    hov = asyncio.run(intellisense.hover(code, code.index("start_as_current_span") + 3))
-    assert hov and "start_as_current_span" in hov["title"]
+def test_messages_count_and_missing_queue_hint():
+    b = snap(queues=[{"name": "hello"}]) | {"messages": {"hello": [{"body": "hi", "properties": {"delivery_mode": 2}}]}}
+    assert run({"type": "messages", "queue": "hello", "where": {"properties.delivery_mode": 2}}, b)["status"] == "pass"
+    assert run({"type": "messages", "queue": "hello", "count": {"max": 0}}, b)["status"] == "fail"
+    r = run({"type": "messages", "queue": "helo", "hint": "Declare it first."}, b)
+    assert r["status"] == "fail" and "hello" in r["detail"] and "Declare it first." in r["detail"]
 
 
-def test_histogram_spread_and_max():
-    def hist(bounds, counts, mx):
-        return {"name": "d", "unit": "s", "instrument": "histogram",
-                "series": [{"attributes": {}, "bounds": bounds, "bucket_counts": counts, "count": sum(counts), "max": mx}]}
-    spread = {"type": "metric", "name": "d", "spread": {"max_share": 0.5, "max_overflow": 0.05, "min_used": 4}}
-    good = hist([0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1], [2, 30, 80, 60, 25, 3, 0, 0], 0.4)
-    assert run(spread, metrics=[good])["status"] == "pass"
-    overflow = run(spread, metrics=[hist([0.01, 0.1, 1], [0, 0, 0, 200], 235)])
-    assert overflow["status"] == "fail" and "above your last boundary" in overflow["detail"]
-    lumped = run(spread, metrics=[hist([0.1, 0.5, 1, 2], [186, 14, 0, 0, 0], 0.4)])
-    assert lumped["status"] == "fail" and "first boundary" in lumped["detail"]
-    r = run({"type": "metric", "name": "d", "max": {"lte": 5}}, metrics=[hist([1], [0, 200], 235.3)])
-    assert r["status"] == "fail" and "at most 5" in r["detail"]
+def test_sequence_lost_duplicates_order():
+    msgs = [{"json": {"seq": i}} for i in (0, 1, 1, 3, 2)]
+    b = {"messages": {"q": msgs}}
+    r = run({"type": "sequence", "queue": "q", "expect": {"from": 0, "to": 4}, "duplicates": 0, "ordered": True}, b)
+    assert r["status"] == "fail" and "lost 1" in r["detail"] and "1 duplicate" in r["detail"] and "out-of-order" in r["detail"]
+    assert run({"type": "sequence", "queue": "q", "expect": {"from": 0, "to": 3}}, b)["status"] == "pass"
 
 
-def test_strict_numbers_and_status_alternatives():
-    as_str = span("checkout", attributes={"n": "3"})
-    r = run({"type": "span", "where": {"name": "checkout", "attributes": {"n": {"gte": 1}}}}, [as_str])
-    assert r["status"] == "fail" and "string" in r["detail"]
-    assert run({"type": "span", "where": {"name": "checkout", "attributes": {"n": 3}}}, [as_str])["status"] == "fail"
-    assert run({"type": "span", "where": {"name": "checkout", "attributes": {"n": 3}}}, [span("checkout", attributes={"n": 3})])["status"] == "pass"
-    ok = span("charge", status={"code": "ok", "message": ""})
-    assert run({"type": "span", "where": {"name": "charge", "status": ["unset", "ok"]}}, [ok])["status"] == "pass"
+def test_stats_prefer_trace_counts_and_filter_user():
+    trace = [pub(), pub(mode=2), pub(queues=()), pub(user="other"), dlv(), dlv(redelivered=True)]
+    b = snap(queues=[{"name": "q"}], stats={"publish": 999}) | {"trace": trace, "user": "u"}
+    v = checks.stat_values(b)
+    assert v["published"] == 3 and v["unroutable_dropped"] == 1 and v["persistent_published"] == 1
+    assert v["delivered"] == 2 and v["redelivered"] == 1
+    assert run({"type": "stats", "published": {"min": 3}, "unroutable_dropped": {"max": 0}}, b)["status"] == "fail"
 
 
-def test_logs_in_span_and_forbidden_pattern():
-    spans = [span("batch", sid="b"), span("refund", sid="r", parent="b")]
-    log = {"body": "refund rejected", "severity_text": "ERROR", "attributes": {}, "trace_id": "t1", "span_id": "b"}
-    r = run({"type": "log", "severity": "ERROR", "in_span": "refund"}, spans, logs=[log])
-    assert r["status"] == "fail" and "`batch`" in r["detail"]
-    assert run({"type": "log", "severity": "ERROR", "in_span": "refund"}, spans, logs=[log | {"span_id": "r"}])["status"] == "pass"
-    card = log | {"body": "declined", "attributes": {"app.card.number": "4111111111110002"}}
-    r = run({"type": "log", "forbid_pattern": r"\d{13,16}"}, logs=[card])
-    assert r["status"] == "fail" and "app.card.number" in r["detail"]
-    assert run({"type": "log", "forbid_pattern": r"\d{13,16}"}, logs=[])["status"] == "pass"
+def test_spread_by_node():
+    qs = [{"name": f"o.{i}", "node": "rabbit@rmq1" if i < 3 else "rabbit@rmq2"} for i in range(4)]
+    r = run({"type": "spread", "where": {"name": "~^o\\."}, "max_share": 0.5}, snap(queues=qs))
+    assert r["status"] == "fail" and "rmq1" in r["detail"]
+    qs[2]["node"] = "rabbit@rmq3"
+    assert run({"type": "spread", "where": {"name": "~^o\\."}, "max_share": 0.5}, snap(queues=qs))["status"] == "pass"
 
 
-def test_metric_absent_values_changes_mean_gap_and_distinct():
-    def m(name, series, inst="counter"):
-        return {"name": name, "unit": "", "instrument": inst, "series": series}
-    ok_only = m("orders", [{"attributes": {"outcome": "ok"}, "value": 5, "history": []}])
-    assert run({"type": "metric", "name": "orders", "attribute_values": {"outcome": ["ok", "failed"]}}, metrics=[ok_only])["status"] == "fail"
-    assert run({"type": "metric", "name": "service.started", "absent": True}, metrics=[ok_only])["status"] == "pass"
-    assert run({"type": "metric", "name": "orders", "absent": True}, metrics=[ok_only])["status"] == "fail"
-    flat = m("queue.length", [{"attributes": {}, "value": 12, "history": [{"value": 12}, {"value": 12}]}], "gauge")
-    assert run({"type": "metric", "name": "queue.length", "changes": True}, metrics=[flat])["status"] == "fail"
-    hist = m("d", [{"attributes": {"tier": "gold"}, "count": 10, "sum": 0.9, "history": []},
-                   {"attributes": {"tier": "silver"}, "count": 10, "sum": 0.2, "history": []}], "histogram")
-    assert run({"type": "metric", "name": "d", "mean_gap": {"attribute": "tier", "high": "gold", "min": 0.03}}, metrics=[hist])["status"] == "pass"
-    same = [span("GET", sid=str(i), kind="client", attributes={"server.address": "x"}) for i in range(3)]
-    r = run({"type": "span", "where": {"kind": "client"}, "count": {"min": 3}, "distinct": {"server.address": {"min": 3}}}, same)
-    assert r["status"] == "fail" and "1 different" in r["detail"]
+def test_disjoint_key_affinity():
+    b = {"messages": {"a": [{"routing_key": "k1"}, {"routing_key": "k2"}], "b": [{"routing_key": "k3"}]}}
+    assert run({"type": "disjoint", "queues": ["a", "b"]}, b)["status"] == "pass"
+    b["messages"]["b"].append({"routing_key": "k1"})
+    r = run({"type": "disjoint", "queues": ["a", "b"]}, b)
+    assert r["status"] == "fail" and "`k1`" in r["detail"]
+
+
+def test_ledger_each_once_and_retry_gap():
+    entries = [{"id": 1, "outcome": "applied", "t": 0}, {"id": 2, "outcome": "failed", "t": 0}, {"id": 2, "outcome": "applied", "t": 50}]
+    assert run({"type": "ledger", "applied": {"count": 2, "each_once": True}}, {"ledger": entries})["status"] == "pass"
+    r = run({"type": "ledger", "attempts": {"min_gap_ms": 500}}, {"ledger": entries})
+    assert r["status"] == "fail" and "50 ms" in r["detail"]
+    entries.append({"id": 1, "outcome": "applied", "t": 900})
+    r = run({"type": "ledger", "applied": {"each_once": True}}, {"ledger": entries})
+    assert r["status"] == "fail" and "applied 2 times" in r["detail"]
+
+
+def test_output_and_exit():
+    out = [{"stream": "stdout", "text": "confirmed 20000"}]
+    assert run({"type": "output", "regex": r"confirmed \d+"}, output=out)["status"] == "pass"
+    r = run({"type": "output", "contains": "nacked", "hint": "Print it."}, output=out)
+    assert r["status"] == "fail" and "Print it." in r["detail"]
+    assert run({"type": "exit"}, exit_code=None)["status"] == "pending"
+    assert run({"type": "exit"}, exit_code=1)["status"] == "fail"
+
+
+def test_unknown_and_deferred_types():
+    res = checks.evaluate([{"id": "a", "type": "nope"}, {"id": "b", "type": "query"}], {}, {})
+    assert len(res) == 1 and "Unknown check type" in res[0]["detail"]
+
+
+def test_bad_check_definition_does_not_crash():
+    r = run({"type": "messages"}, {})  # no queue
+    assert r["status"] == "fail" and r["detail"].startswith("Check error")

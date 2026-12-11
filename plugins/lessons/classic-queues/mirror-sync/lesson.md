@@ -45,6 +45,9 @@ hints:
 - "A mirror added to a queue that already has messages starts empty. With `ha-sync-mode: manual` it stays unsynchronised until those old messages are consumed, or until you sync it."
 - "`rabbitmqctl sync_queue -p $VHOST payments`, and the same for the others."
 - "Or switch the policy to `ha-sync-mode: automatic`, which syncs existing unsynchronised mirrors too. Know what that costs on a 10-million-message queue first."
+sources:
+- "target/plugins/rabbit-3.13.7/ebin/rabbit_mirror_queue_sync.beam"
+- "cmd:rabbitmqctl sync_queue"
 ---
 
 A mirror that joins a queue after messages are already in it starts
