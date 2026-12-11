@@ -45,6 +45,63 @@ def front_matter(lid: str) -> dict:
     return yaml.safe_load(m.group(1)) if m else {}
 
 
+GRAFANA = os.getenv("GRAFANA_URL", "http://localhost:3000").rstrip("/")
+# What a learner builds in Grafana for each backend-verified lesson.
+DASH_EXPRS = ["sum(rate(rabbitmq_global_messages_received_total[1m]))", "sum(rate(rabbitmq_global_messages_delivered_total[1m]))",
+              "sum(rate(rabbitmq_global_messages_redelivered_total[1m]))", "sum by (queue) (rabbitmq_detailed_queue_messages_ready)",
+              "rabbitmq_process_resident_memory_bytes / rabbitmq_resident_memory_limit_bytes"]
+ALERT_RULES = {"resource alarm": "max(rabbitmq_alarms_memory_used_watermark) + max(rabbitmq_alarms_free_disk_space_watermark)",
+               "unroutable": "sum(rate(rabbitmq_global_messages_unroutable_dropped_total[5m]))",
+               "redelivery": "sum(rate(rabbitmq_global_messages_redelivered_total[5m])) / sum(rate(rabbitmq_global_messages_delivered_total[5m]))",
+               "no consumers": "sum by (queue) (rabbitmq_detailed_queue_messages_ready) > 0 unless sum by (queue) (rabbitmq_detailed_queue_consumers) > 0"}
+
+
+def grafana(method: str, path: str, body: dict | None = None) -> dict:
+    req = urllib.request.Request(GRAFANA + path, data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"content-type": "application/json", "X-Disable-Provenance": "true"}, method=method)
+    with urllib.request.urlopen(req, timeout=30) as r:
+        raw = r.read()
+        return json.loads(raw) if raw else {}
+
+
+def grafana_task(lid: str) -> tuple[bool, list[str]]:
+    """Backend-verified lessons: Verify fails on a clean Grafana, passes once the objects exist."""
+    notes: list[str] = []
+    before = call(f"/api/lessons/{lid}/verify", {})["checks"]
+    if all(c["status"] == "pass" for c in before):
+        notes.append("Verify already passes before anything was built; the task has nothing to do")
+    ds = next(d for d in grafana("GET", "/api/datasources") if d["type"] == "prometheus")
+    made: list[tuple[str, str]] = []
+    try:
+        if lid.endswith("/dashboard"):
+            panels = [{"id": i + 1, "type": "timeseries", "title": e[:40], "gridPos": {"x": 0, "y": i * 8, "w": 24, "h": 8},
+                       "datasource": {"type": "prometheus", "uid": ds["uid"]}, "targets": [{"refId": "A", "expr": e}]} for i, e in enumerate(DASH_EXPRS)]
+            r = grafana("POST", "/api/dashboards/db", {"dashboard": {"title": "On call (test)", "panels": panels}, "overwrite": True})
+            made.append(("dash", r["uid"]))
+        else:
+            folder = grafana("POST", "/api/folders", {"title": "lab-test-alerts"})
+            made.append(("folder", folder["uid"]))
+            for title, expr in ALERT_RULES.items():
+                rule = grafana("POST", "/api/v1/provisioning/alert-rules", {
+                    "title": f"RabbitMQ {title} (test)", "folderUID": folder["uid"], "ruleGroup": "lab-test", "condition": "B", "for": "1m",
+                    "noDataState": "OK", "execErrState": "OK",
+                    "data": [{"refId": "A", "datasourceUid": ds["uid"], "relativeTimeRange": {"from": 600, "to": 0}, "model": {"refId": "A", "expr": expr}},
+                             {"refId": "B", "datasourceUid": "__expr__", "model": {"refId": "B", "type": "threshold", "expression": "A",
+                                                                                   "conditions": [{"evaluator": {"type": "gt", "params": [0]}}]}}]})
+                made.append(("rule", rule["uid"]))
+        after = call(f"/api/lessons/{lid}/verify", {})["checks"]
+        bad = [c for c in after if c["status"] != "pass"]
+        notes += [f"solution ✗ {c['title']}: {c['detail']}" for c in bad]
+    finally:
+        for kind, uid in reversed(made):
+            path = {"dash": f"/api/dashboards/uid/{uid}", "rule": f"/api/v1/provisioning/alert-rules/{uid}", "folder": f"/api/folders/{uid}"}[kind]
+            try:
+                grafana("DELETE", path)
+            except Exception as e:  # leave a note, keep going
+                notes.append(f"cleanup of {kind} {uid} failed: {e}")
+    return not bad and not any("nothing to do" in n for n in notes), notes
+
+
 def task(lid: str, lesson: dict) -> tuple[bool, list[str]]:
     notes = []
     call(f"/api/lessons/{lid}/workspace?reset=true", {})
@@ -118,7 +175,9 @@ def main() -> int:
                 lesson = call(f"/api/lessons/{lid}")
                 kind = lesson["kind"]
                 if kind == "task":
-                    ok, notes = task(lid, lesson)
+                    fm = front_matter(lid)
+                    only_backend = fm.get("checks") and all(c.get("type") == "backend" for c in fm["checks"])
+                    ok, notes = grafana_task(lid) if only_backend else task(lid, lesson)
                     failures += not ok
                     print(f"{'PASS' if ok else 'FAIL'} {lid}")
                     for n in notes:
@@ -152,11 +211,17 @@ def main() -> int:
                     print(f"  -  {lid} (solution needs a live value; check by hand)")
                 elif kind == "query" and lesson.get("solution"):
                     q = lesson["query"]
+                    staged = bool(front_matter(lid).get("scenario"))
+                    if staged:  # the lesson injects its own fault; let a [2m] rate window fill
+                        call(f"/api/lessons/{lid}/setup", {})
+                        time.sleep(150)
                     try:
                         res = call("/api/query", {"backend": q["backend"], "language": q["language"], "query": lesson["solution"]["content"], "lesson": lid})
                     except Exception as e:  # backend not enabled
                         print(f"SKIP {lid}: {e}")
                         continue
+                    if staged:
+                        call("/api/scenario/reset", {})
                     bad = [c for c in res["checks"] if c["status"] != "pass"]
                     err = res["result"].get("error")
                     failures += bool(bad or err)
