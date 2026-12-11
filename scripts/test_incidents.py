@@ -78,9 +78,9 @@ def main() -> int:
         call("/api/scenario/reset", {})
         call("/api/scenario/load", {"rps": 40})
         # Let the evidence query's longest window forget the previous drill before
-        # sampling the baseline (at least 150 s, the earliest a lesson's fault comes).
+        # sampling the baseline (at least 150 s, the earliest a lesson's fault comes), plus slack for the reset to drain.
         windows = [int(n) * {"s": 1, "m": 60, "h": 3600}[u] for n, u in re.findall(r"\[(\d+)([smh])\]", SOLUTIONS[slug])]
-        time.sleep(max([150, *windows]) + 10)
+        time.sleep(max([150, *windows]) + 120)
         baseline = answer(slug, SOLUTIONS[slug])
         fault_i = next(i for i, s in enumerate(timeline) if s.get("fault"))
         for step in timeline[:fault_i]:

@@ -13,12 +13,12 @@ incident:
     load: 40
     set:
       orders: {transient: true, ha_pattern: "^(shipping|email|reporting)$"}
-  # Billing's consumers pause for a deploy, so its queue holds a minute of orders
+  # Billing's consumers pause for a deploy, so its queue holds two minutes of orders
   # when the patch reboot hits rmq2.
   - at: {min: 90, max: 360}
     set:
       billing: {stopped: true}
-  - after: 60
+  - after: 120
     fault: true
     set:
       cluster: {node_restart: rmq2}
@@ -65,7 +65,7 @@ quiz:
     prompt: Every order goes to both email and billing. Write a query that returns how many more orders email processed than billing over the last 10 minutes.
     must_include: [email, billing]
     expect:
-      value: {gt: 100}
+      value: {gt: 1000}
     hint: Subtract billing's processed increase from email's, both over `[10m]`.
     placeholder: sum(increase(pipeline_processed_total{role="email"}[10m])) - sum(increase(...billing...[10m]))
     explanation: That's the gap finance noticed. Email's queue is mirrored, so the restart cost it nothing.
@@ -79,7 +79,7 @@ sources:
 
 **#orders, 08:05**: *"after last night's patching of rmq2, finance says some
 orders never reached billing."* Billing shipped a deploy around the same time;
-its consumers were paused for about a minute.
+its consumers were paused for a couple of minutes.
 
 ## Your job
 
