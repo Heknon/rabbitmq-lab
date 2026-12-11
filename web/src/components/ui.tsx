@@ -18,7 +18,7 @@ export function StateIcon({ state, current }: { state: LessonState; current?: bo
 
 const KIND: Record<LessonKind, { icon: ReactNode; label: string }> = {
   code: { icon: <Code2 />, label: "Code" },
-  collector: { icon: <Code2 />, label: "Collector config" },
+  config: { icon: <Code2 />, label: "Config" },
   experiment: { icon: <FlaskConical />, label: "Experiment" },
   incident: { icon: <Siren />, label: "Incident" },
   query: { icon: <SearchIcon />, label: "Query" },

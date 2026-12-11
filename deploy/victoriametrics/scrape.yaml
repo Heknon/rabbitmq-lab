@@ -1,0 +1,31 @@
+# VictoriaMetrics scrapes the cluster's Prometheus endpoint and the pipeline.
+global:
+  scrape_interval: 5s
+scrape_configs:
+  # Aggregated metrics (what most dashboards use): one series per metric per node.
+  - job_name: rabbitmq
+    static_configs:
+      - targets: [rmq1:15692, rmq2:15692, rmq3:15692]
+    relabel_configs:
+      - source_labels: [__address__]
+        regex: "([^:]+):.*"
+        target_label: node
+  # Per-queue, per-vhost metrics: what you need to find *which* queue is backing up.
+  - job_name: rabbitmq-detailed
+    metrics_path: /metrics/detailed
+    params:
+      family: [queue_coarse_metrics, queue_consumer_count, queue_metrics, channel_queue_metrics]
+      vhost: [pipeline]
+    static_configs:
+      - targets: [rmq1:15692, rmq2:15692, rmq3:15692]
+    relabel_configs:
+      - source_labels: [__address__]
+        regex: "([^:]+):.*"
+        target_label: node
+  - job_name: pipeline
+    static_configs:
+      - targets: [orders:8080, billing:8080, shipping:8080, email:8080, reporting:8080]
+    relabel_configs:
+      - source_labels: [__address__]
+        regex: "([^:]+):.*"
+        target_label: service

@@ -1,0 +1,201 @@
+# RabbitMQ Lab: a three-node RabbitMQ 3.13 cluster, the lab (UI and API), an
+# isolated code runner, the controller that operates the nodes, the order
+# pipeline scenario, and VictoriaMetrics + Grafana for the cluster's metrics.
+#
+#   ./lab up      build and start everything, then open http://localhost:8000
+
+name: rabbitmq-lab
+
+x-node: &node
+  image: ${RABBITMQ_IMAGE:-rabbitmq:3.13-management}
+  environment:
+    # The CLI tools and the nodes share one Erlang cookie.
+    RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: -setcookie rabbitmq-lab-cookie
+    RABBITMQ_CTL_ERL_ARGS: -setcookie rabbitmq-lab-cookie
+  volumes:
+    - ./deploy/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+    - ./deploy/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+    - ./deploy/rabbitmq/advanced.config:/etc/rabbitmq/advanced.config:ro
+  # A VM-sized memory cap. RabbitMQ 3.13 reads total RAM from the host, not
+  # this limit, so the lab's config sets an absolute watermark.
+  mem_limit: 1g
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+    interval: 10s
+    timeout: 10s
+    retries: 30
+
+x-lab-image: &lab-image
+  image: ${RABBIT_LAB_IMAGE:-rabbitmq-lab:local}
+
+x-pipeline: &pipeline
+  <<: *lab-image
+  entrypoint: ["python", "/app/plugins/scenarios/pipeline/app.py"]
+  environment: &pipeline-env
+    AMQP_NODES: rmq1:5672,rmq2:5672,rmq3:5672
+    PIPELINE_MGMT_URL: http://rmq1:15672/api
+  restart: unless-stopped
+  depends_on:
+    rmq1: {condition: service_healthy}
+
+services:
+  rmq1:
+    <<: *node
+    hostname: rmq1
+    labels: {rabbitmq-lab.project: rabbitmq-lab, rabbitmq-lab.node: rmq1}
+    ports: ["5672:5672", "15672:15672", "15692:15692"]
+    volumes:
+      - ./deploy/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./deploy/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./deploy/rabbitmq/advanced.config:/etc/rabbitmq/advanced.config:ro
+      - rmq1-data:/var/lib/rabbitmq
+  rmq2:
+    <<: *node
+    hostname: rmq2
+    labels: {rabbitmq-lab.project: rabbitmq-lab, rabbitmq-lab.node: rmq2}
+    ports: ["5673:5672", "15673:15672", "15693:15692"]
+    volumes:
+      - ./deploy/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./deploy/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./deploy/rabbitmq/advanced.config:/etc/rabbitmq/advanced.config:ro
+      - rmq2-data:/var/lib/rabbitmq
+  rmq3:
+    <<: *node
+    hostname: rmq3
+    labels: {rabbitmq-lab.project: rabbitmq-lab, rabbitmq-lab.node: rmq3}
+    ports: ["5674:5672", "15674:15672", "15694:15692"]
+    volumes:
+      - ./deploy/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./deploy/rabbitmq/enabled_plugins:/etc/rabbitmq/enabled_plugins:ro
+      - ./deploy/rabbitmq/advanced.config:/etc/rabbitmq/advanced.config:ro
+      - rmq3-data:/var/lib/rabbitmq
+
+  lab:
+    <<: *lab-image
+    build: .
+    labels: {rabbitmq-lab.project: rabbitmq-lab, rabbitmq-lab.role: lab}
+    ports: ["${RABBIT_LAB_PORT:-8000}:8000"]
+    environment:
+      RABBIT_LAB_BACKENDS: victoriametrics
+      RABBIT_LAB_SCENARIOS: pipeline
+      RABBIT_LAB_RUNNER_URL: http://runner:8001
+      RABBIT_LAB_CONTROLLER_URL: http://controller:8002
+      RABBIT_LAB_MGMT_URL: http://rmq1:15672
+      RABBIT_LAB_AMQP_HOST: rmq1
+      RABBIT_LAB_RUNNER_AMQP_HOST: rmq1
+      RABBIT_LAB_LEDGER_BASE: http://lab:8000
+      RABBIT_LAB_PUBLIC_MGMT_URL: http://localhost:15672
+      RABBIT_LAB_GRAFANA_URL: http://localhost:3000
+      RABBIT_LAB_RELOAD: "true"
+      RABBIT_LAB_DATABASE_URL: ${RABBIT_LAB_DATABASE_URL:-}
+      # open = no login (your own machine); accounts = sign-in, per-person progress
+      RABBIT_LAB_AUTH: ${RABBIT_LAB_AUTH:-open}
+      RABBIT_LAB_SIGNUP: ${RABBIT_LAB_SIGNUP:-open}
+      RABBIT_LAB_ADMIN_USERNAME: ${RABBIT_LAB_ADMIN_USERNAME:-}
+      RABBIT_LAB_ADMIN_PASSWORD: ${RABBIT_LAB_ADMIN_PASSWORD:-}
+      VICTORIAMETRICS_URL: http://victoriametrics:8428
+      GRAFANA_URL: http://grafana:3000
+    volumes:
+      # Mounted so lesson and plugin edits show up without a rebuild.
+      - ./plugins:/app/plugins:ro
+    depends_on:
+      rmq1: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 10s
+    restart: unless-stopped
+
+  # Learner code runs here, not in the API container: no published ports,
+  # read-only filesystem, unprivileged user, CPU and memory caps.
+  runner:
+    <<: *lab-image
+    command: ["runner"]
+    environment:
+      RABBIT_LAB_PORT: "8001"
+      RABBIT_LAB_RUN_TIMEOUT: "60"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    mem_limit: 1g
+    cpus: 1.5
+    restart: unless-stopped
+
+  # The only service with the Docker socket: it stops, kills and partitions
+  # nodes, runs rabbitmqctl inside them, starts sandbox clusters and PerfTest.
+  controller:
+    <<: *lab-image
+    command: ["controller"]
+    user: root
+    labels: {rabbitmq-lab.project: rabbitmq-lab, rabbitmq-lab.role: controller}
+    environment:
+      RABBIT_LAB_PORT: "8002"
+      RABBIT_LAB_PROJECT: rabbitmq-lab
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+
+  orders:
+    <<: *pipeline
+    command: ["orders"]
+  billing:
+    <<: *pipeline
+    command: ["billing"]
+  shipping:
+    <<: *pipeline
+    command: ["shipping"]
+  email:
+    <<: *pipeline
+    command: ["email"]
+  reporting:
+    <<: *pipeline
+    command: ["reporting"]
+
+  victoriametrics:
+    image: ${VICTORIAMETRICS_IMAGE:-victoriametrics/victoria-metrics:v1.106.1}
+    command:
+      - -retentionPeriod=7d
+      - -search.latencyOffset=1s
+      - -promscrape.config=/etc/vm/scrape.yaml
+    ports: ["8428:8428"]
+    volumes:
+      - ./deploy/victoriametrics/scrape.yaml:/etc/vm/scrape.yaml:ro
+      - vm-data:/victoria-metrics-data
+    restart: unless-stopped
+
+  grafana:
+    image: ${GRAFANA_IMAGE:-grafana/grafana:11.4.0}
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_SECURITY_ALLOW_EMBEDDING: "true"
+      GF_USERS_DEFAULT_THEME: dark
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    ports: ["3000:3000"]
+    volumes:
+      - ./plugins/backends/victoriametrics/grafana/datasources/victoriametrics.yaml:/etc/grafana/provisioning/datasources/victoriametrics.yaml:ro
+      - ./plugins/backends/victoriametrics/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+    depends_on: [victoriametrics]
+    restart: unless-stopped
+
+  # Only needed with RABBIT_LAB_AUTH=accounts: ./lab up --profile accounts
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    profiles: [accounts]
+    environment:
+      POSTGRES_USER: rabbitlab
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rabbitlab}
+      POSTGRES_DB: rabbitlab
+    volumes: [pg-data:/var/lib/postgresql/data]
+    restart: unless-stopped
+
+volumes:
+  rmq1-data:
+  rmq2-data:
+  rmq3-data:
+  vm-data:
+  pg-data:

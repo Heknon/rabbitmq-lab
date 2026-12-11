@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type OutputLine, type RunSummary, type Telemetry } from "../api";
+import { api, EMPTY_BROKER, type BrokerData, type OutputLine, type RunSummary } from "../api";
 
-const EMPTY: Telemetry = { spans: [], metrics: [], logs: [] };
+const EMPTY = EMPTY_BROKER;
 
 /**
  * Start a run and follow it over server-sent events.
@@ -15,7 +15,7 @@ const EMPTY: Telemetry = { spans: [], metrics: [], logs: [] };
 export function useRun(lessonId: string) {
   const [run, setRun] = useState<RunSummary | null>(null);
   const [output, setOutput] = useState<OutputLine[]>([]);
-  const [telemetry, setTelemetry] = useState<Telemetry>(EMPTY);
+  const [broker, setBroker] = useState<BrokerData>(EMPTY);
   const [error, setError] = useState<string | null>(null);
   // True from the moment Run is pressed until the server has created the run, so a
   // second press in that window queues instead of starting a parallel run.
@@ -34,7 +34,7 @@ export function useRun(lessonId: string) {
   };
 
   useEffect(() => () => retire(), []);
-  useEffect(() => { retire(); setRun(null); setOutput([]); setTelemetry(EMPTY); setError(null); setStarting(false); }, [lessonId]);
+  useEffect(() => { retire(); setRun(null); setOutput([]); setBroker(EMPTY); setError(null); setStarting(false); }, [lessonId]);
 
   const start = useCallback(async (code: string) => {
     retire();
@@ -43,11 +43,11 @@ export function useRun(lessonId: string) {
     setStarting(true);
     setError(null);
     setOutput([]);
-    // Keep the previous run's telemetry on screen until this run's first data
+    // Keep the previous run's broker view on screen until this run's first data
     // (or its end) arrives, so the inspector doesn't blank out on every run.
     let fresh = false;
-    const showTelemetry = (t: Telemetry) => { fresh = true; setTelemetry(t); };
-    const hasData = (t: Telemetry) => t.spans.length + t.metrics.length + t.logs.length > 0;
+    const showBroker = (b: BrokerData) => { fresh = true; setBroker(b); };
+    const hasData = (b: BrokerData) => (b.events?.length ?? 0) + Object.keys(b.snapshot ?? {}).length + Object.keys(b.live ?? {}).length > 0;
 
     let summary: RunSummary;
     try {
@@ -60,26 +60,6 @@ export function useRun(lessonId: string) {
     setStarting(false);
     setRun(summary);
 
-    // "Arrived in Jaeger / VictoriaMetrics…": backends can take a while to index, so
-    // after grading ask every 2 s (up to 45 s) instead of holding a connection open
-    // (browsers allow 6 per host, across all tabs).
-    const followConfirmations = () => {
-      const began = Date.now();
-      const tick = async () => {
-        try {
-          const r = await fetch(`/api/runs/${summary.id}`);
-          if (!r.ok || !current()) return;
-          const { output: _o, telemetry: t, ...rest } = await r.json();
-          if (!current()) return;
-          setRun(rest);
-          if (t) setTelemetry(t);
-          const pending = Object.values((rest as RunSummary).backends ?? {}).some((b) => Object.values(b.signals).some((s) => s.state === "pending"));
-          if (pending && Date.now() - began < 45_000) poll.current = window.setTimeout(tick, 2000);
-        } catch { /* offline: stop quietly */ }
-      };
-      poll.current = window.setTimeout(tick, 1000);
-    };
-
     const source = new EventSource(`/api/runs/${summary.id}/events`);
     es.current = source;
     const done = () => { source.close(); if (es.current === source) es.current = null; };
@@ -88,16 +68,16 @@ export function useRun(lessonId: string) {
 
     on("snapshot", (d) => {
       setOutput(d.output);
-      if (hasData(d.telemetry) || d.status === "done" || d.status === "error") showTelemetry(d.telemetry);
-      const { output: _o, telemetry: _t, ...rest } = d;
+      if (hasData(d.broker) || d.status === "done" || d.status === "error") showBroker(d.broker);
+      const { output: _o, broker: _b, ...rest } = d;
       setRun(rest);
     });
     on("output", (line) => setOutput((o) => [...o, line]));
-    on("telemetry", (t) => showTelemetry(t));
+    on("broker", (b) => showBroker(b));
     on("status", (s: RunSummary) => {
-      if (!fresh && s.status !== "queued" && s.status !== "running") showTelemetry(EMPTY);
+      if (!fresh && s.status !== "queued" && s.status !== "running") showBroker(EMPTY);
       setRun(s);
-      if (s.status === "done" || s.status === "error") { done(); followConfirmations(); }
+      if (s.status === "done" || s.status === "error") done();
     });
     source.addEventListener("end", done);
     source.onerror = () => {
@@ -107,8 +87,8 @@ export function useRun(lessonId: string) {
   }, [lessonId]);
 
   // `running`: the program is executing (or the run is being created); a new run
-  // must wait. `busy` also covers collecting late telemetry, which a new run may replace.
+  // must wait. `busy` also covers reading the broker afterwards.
   const running = starting || (!!run && (run.status === "queued" || run.status === "running"));
   const busy = running || run?.status === "collecting";
-  return { run, output, telemetry, error, start, busy, running };
+  return { run, output, broker, error, start, busy, running };
 }

@@ -7,7 +7,8 @@ import { useAsync, useHotkey } from "../lib/hooks";
 import { lessonState, progress, useProgress } from "../lib/progress";
 import CodeWorkbench from "../components/CodeWorkbench";
 import QueryWorkbench from "../components/QueryWorkbench";
-import { QuizWorkbench, TaskWorkbench, ToolLinks } from "../components/QuizWorkbench";
+import { QuizWorkbench, ToolLinks } from "../components/QuizWorkbench";
+import ConsoleWorkbench from "../components/ConsoleWorkbench";
 import ActivityPanel from "../components/ActivityPanel";
 import Markdown from "../components/Markdown";
 import TopBar from "../components/TopBar";
@@ -198,7 +199,7 @@ export default function LessonPage() {
             ) : !complete && (
               <button className="btn btn-ghost btn-sm" onClick={() => { progress.setKnown([id], true); if (neighbours.next) nav(`/learn/${neighbours.next.id}`); }} title="Mark as known and move on"><SkipForward />I know this</button>
             )}
-            {l.solution && (l.kind === "code" || l.kind === "collector") && <button className="btn btn-ghost btn-sm" onClick={() => window.dispatchEvent(new Event("sl:show-solution"))}><Eye />Solution</button>}
+            {l.solution && (l.kind === "code" || l.kind === "config") && <button className="btn btn-ghost btn-sm" onClick={() => window.dispatchEvent(new Event("sl:show-solution"))}><Eye />Solution</button>}
           </div>
           {locked && (
             <div className="scenario-banner"><Lock /><span>This track needs the <b>{flat?.pack.missing.backends.join(", ")}</b> backend plugin. You can read along, but queries and checks won't work until it's enabled.</span></div>
@@ -224,11 +225,15 @@ export default function LessonPage() {
 
   let workbench: React.ReactNode = null;
   if (l) {
-    if (l.kind === "code" || l.kind === "collector") workbench = <CodeWorkbench lesson={l} onChecks={onChecks} />;
+    if (l.kind === "code" || l.kind === "config") workbench = <CodeWorkbench lesson={l} onChecks={onChecks} />;
     else if (l.kind === "query" && l.query) workbench = <QueryWorkbench lesson={l} onChecks={onChecks} />;
     else if (l.kind === "quiz") workbench = <QuizWorkbench lesson={l} onChecks={onChecks} />;
-    else if (l.kind === "experiment" || l.kind === "incident") workbench = <QuizWorkbench lesson={l} onChecks={onChecks} header={<ActivityPanel lesson={l} />} />;
-    else if (l.kind === "task") workbench = <TaskWorkbench lesson={l} onChecks={onChecks} />;
+    else if (l.kind === "experiment" || l.kind === "incident") {
+      const quiz = <QuizWorkbench lesson={l} onChecks={onChecks} header={<ActivityPanel lesson={l} />} />;
+      // Incidents you investigate from the command line get a console under the questions.
+      workbench = l.console ? <Split id="incident-v" vertical initial={0.55} min={0.25} max={0.85} first={quiz} second={<ConsoleWorkbench lesson={l} onChecks={() => undefined} />} /> : quiz;
+    }
+    else if (l.kind === "task") workbench = <ConsoleWorkbench lesson={l} onChecks={onChecks} />;
   }
 
   return (

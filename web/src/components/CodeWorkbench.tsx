@@ -1,64 +1,36 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Activity, BarChart3, Network, CheckCircle2, CircleDashed, Eye, FileCode2, Play, RotateCcw, ScrollText, Settings2, SquareTerminal, XCircle, ExternalLink } from "lucide-react";
-import type { CheckResult, Lesson, RunSummary, SignalConfirm } from "../api";
+import { Boxes, CheckCircle2, Eye, FileCode2, Inbox, Play, Radio, ReceiptText, RotateCcw, Settings2, SquareTerminal, Waypoints, XCircle, ExternalLink } from "lucide-react";
+import type { CheckResult, Lesson, RunSummary } from "../api";
 import { useLab } from "../context";
 import { modKey } from "../lib/hooks";
 import { drafts } from "../lib/progress";
 import { useRun } from "../lib/useRun";
 import { fmtDuration } from "../lib/format";
 import Editor from "./Editor";
-import TraceView from "./inspector/TraceView";
-import MapView from "./inspector/MapView";
-import MetricsView from "./inspector/MetricsView";
-import LogsView from "./inspector/LogsView";
+import { EventsView, FirehoseView, LedgerView, MessagesView, TopologyView } from "./inspector/BrokerViews";
 import { Empty, Split } from "./ui";
 
-type Tab = "console" | "traces" | "map" | "metrics" | "logs" | "env";
+type Tab = "console" | "broker" | "messages" | "events" | "firehose" | "ledger" | "env";
 
 function primaryTab(lesson: Lesson): Tab {
   const types = lesson.checks.map((c) => c.type);
-  if (types.includes("span") || types.includes("trace")) return "traces";
-  if (types.includes("metric")) return "metrics";
-  if (types.includes("log")) return "logs";
+  if (types.includes("ledger")) return "ledger";
+  if (types.includes("messages") || types.includes("sequence")) return "messages";
+  if (types.includes("events")) return "events";
+  if (types.includes("queue") || types.includes("binding") || types.includes("exchange") || types.includes("policy")) return "broker";
+  if (types.includes("stats")) return "firehose";
   return "console";
-}
-
-function Confirmations({ run }: { run: RunSummary | null }) {
-  if (!run) return null;
-  const entries = Object.entries(run.backends);
-  if (!entries.length) return null;
-  return (
-    <div className="confirm-row" aria-label="Arrived in backends">
-      {entries.map(([id, b]) => {
-        const signals = Object.entries(b.signals) as [string, SignalConfirm][];
-        const states = signals.map(([, st]) => st.state);
-        const state = states.includes("pending") ? "pending" : states.every((x) => x === "found" || x === "unsupported") ? "found" : "missing";
-        const url = signals.find(([sig, st]) => sig === "traces" && st.url)?.[1].url ?? signals.find(([, st]) => st.url)?.[1].url;
-        const title = signals.map(([sig, st]) => `${sig}: ${st.state === "found" ? `arrived after ${((st.after_ms ?? 0) / 1000).toFixed(1)}s` : st.state === "pending" ? "waiting to be indexed…" : st.state === "missing" ? "not found yet" : "n/a"}`).join("\n");
-        const icon = state === "found" ? <CheckCircle2 /> : state === "pending" ? <span className="spinner" style={{ width: 10, height: 10, borderWidth: 1.5 }} /> : <CircleDashed />;
-        const label = b.title.split(/[ +]/)[0];
-        return url && state === "found" ? (
-          <a key={id} className={`confirm ${state}`} href={url} target="_blank" rel="noreferrer" title={`Open in ${b.title}\n${title}`}>{icon}{label}<ExternalLink /></a>
-        ) : (
-          <span key={id} className={`confirm ${state}`} title={`${b.title}\n${title}`}>{icon}{label}</span>
-        );
-      })}
-    </div>
-  );
 }
 
 export default function CodeWorkbench({ lesson, onChecks }: { lesson: Lesson; onChecks: (c: CheckResult[], run: RunSummary | null) => void }) {
   const { meta, toast } = useLab();
   const starter = lesson.starter?.content ?? "";
   const [code, setCode] = useState(() => drafts.get(lesson.id) ?? starter);
-  const { run, output, telemetry, error, start, busy, running } = useRun(lesson.id);
+  const { run, output, broker, error, start, busy, running } = useRun(lesson.id);
   const [tab, setTab] = useState<Tab>("console");
-  const [file, setFile] = useState<"main" | "traffic">("main");
+  const [file, setFile] = useState<string>("main");
   const language = (lesson.starter?.language === "yaml" ? "yaml" : "python") as "yaml" | "python";
   const userPicked = useRef(false);
-  const [focus, setFocus] = useState<{ traceId: string; spanId?: string | null } | null>(null);
-  const [logSpan, setLogSpan] = useState<string | null>(null);
-  const backends = meta?.backends ?? [];
 
   useEffect(() => {
     setCode(drafts.get(lesson.id) ?? starter);
@@ -80,11 +52,9 @@ export default function CodeWorkbench({ lesson, onChecks }: { lesson: Lesson; on
     if (run.status === "running" && !followed.current) setTab("console");
     if (run.exit_code != null && run.exit_code !== 0) { setTab("console"); return; }
     if ((run.status === "done" || run.status === "error" || run.status === "collecting") && run.exit_code === 0) {
-      const t = primaryTab(lesson);
-      const has = t === "traces" ? telemetry.spans.length : t === "metrics" ? telemetry.metrics.length : t === "logs" ? telemetry.logs.length : 1;
-      if (has) { setTab(t); followed.current = true; }
+      if (run.status !== "collecting") { setTab(primaryTab(lesson)); followed.current = true; }
     }
-  }, [run, telemetry, lesson]);
+  }, [run, lesson]);
 
   // Pressing Run while the program is still executing queues one more run, which
   // starts with the latest code as soon as the current program exits.
@@ -93,7 +63,7 @@ export default function CodeWorkbench({ lesson, onChecks }: { lesson: Lesson; on
   const [queued, setQueued] = useState(false);
   useEffect(() => { setQueued(false); }, [lesson.id]);
   useEffect(() => {
-    if (queued && !running) { setQueued(false); userPicked.current = false; setFocus(null); start(codeRef.current); }
+    if (queued && !running) { setQueued(false); userPicked.current = false; start(codeRef.current); }
   }, [queued, running, start]);
   const execute = () => {
     if (!meta?.runs_enabled) return;
@@ -103,21 +73,28 @@ export default function CodeWorkbench({ lesson, onChecks }: { lesson: Lesson; on
       return;
     }
     userPicked.current = false;
-    setFocus(null);
     start(code);
   };
   const modified = code !== starter;
   const onEdit = (v: string) => { setCode(v); if (v === starter) drafts.clear(lesson.id); else drafts.set(lesson.id, v); };
 
-  const counts = { traces: telemetry.spans.length, metrics: telemetry.metrics.length, logs: telemetry.logs.length };
+  const snap = (broker.snapshot && "queues" in broker.snapshot) ? broker.snapshot : broker.live;
+  const mine = broker.trace.filter((r) => !broker.user || r.user === broker.user);
+  const counts = {
+    broker: snap && "queues" in snap ? snap.queues.length : 0,
+    messages: Object.values(broker.messages).reduce((n, m) => n + m.length, 0),
+    events: broker.events.length,
+    firehose: mine.length,
+    ledger: broker.ledger.length,
+  };
   const failedLine = useMemo(() => output.some((o) => o.stream === "stderr" && /Traceback|Error/.test(o.text)), [output]);
   const pick = (t: Tab) => { userPicked.current = true; setTab(t); };
-  const jumpToTrace = (traceId: string, spanId: string | null) => { setFocus({ traceId, spanId }); pick("traces"); };
+  const showLedger = lesson.checks.some((c) => c.type === "ledger" || c.type === "sequence") || broker.ledger.length > 0;
 
   const status = !run ? null : run.status === "running" || run.status === "queued" ? (
     <span className="run-status"><span className="spinner" />Running…</span>
   ) : run.status === "collecting" ? (
-    <span className="run-status"><span className="spinner" />Collecting telemetry…</span>
+    <span className="run-status"><span className="spinner" />Reading the broker…</span>
   ) : run.exit_code === 0 ? (
     <span className="run-status ok"><CheckCircle2 />Exited 0 · {fmtDuration(run.duration_ms)}</span>
   ) : (
@@ -128,7 +105,7 @@ export default function CodeWorkbench({ lesson, onChecks }: { lesson: Lesson; on
     <div className="stack" style={{ height: "100%" }}>
       <div className="wb-bar">
         <button className={`file-tab ${file === "main" ? "active" : ""}`} onClick={() => setFile("main")}><FileCode2 />{lesson.starter?.filename ?? "main.py"}{modified && <span className="edited" title="Changed from the starter. Saved automatically as you type, also across reloads. Reset restores the starter.">edited</span>}</button>
-        {lesson.traffic && <button className={`file-tab ${file === "traffic" ? "active" : ""}`} onClick={() => setFile("traffic")} title="Sent through your Collector on each run (read-only)">{lesson.traffic.filename}<span className="subtle">read-only</span></button>}
+        {lesson.support.map((f) => <button key={f.filename} className={`file-tab ${file === f.filename ? "active" : ""}`} onClick={() => setFile(f.filename)} title="Ships next to your program on every run (read-only)">{f.filename}<span className="subtle">read-only</span></button>)}
         <span className="spacer" />
         {status}
         <button className="btn btn-ghost btn-sm" onClick={() => onEdit(starter)} disabled={!modified} title="Reset to starter code"><RotateCcw />Reset</button>
@@ -137,8 +114,8 @@ export default function CodeWorkbench({ lesson, onChecks }: { lesson: Lesson; on
         </button>
       </div>
       <div className="grow" style={{ minHeight: 0 }}>
-        {file === "traffic" && lesson.traffic
-          ? <Editor key="traffic" value={lesson.traffic.content} language="python" readOnly />
+        {file !== "main" && lesson.support.find((f) => f.filename === file)
+          ? <Editor key={file} value={lesson.support.find((f) => f.filename === file)!.content} language="python" readOnly />
           : <Editor key="main" value={code} onChange={onEdit} language={language} onRun={execute} onSave={() => void drafts.flush(lesson.id)} intellisense={!!meta?.intellisense} />}
       </div>
     </div>
@@ -146,10 +123,11 @@ export default function CodeWorkbench({ lesson, onChecks }: { lesson: Lesson; on
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode; count?: number; color?: string }[] = [
     { id: "console", label: "Console", icon: <SquareTerminal /> },
-    { id: "traces", label: "Traces", icon: <Activity />, count: counts.traces, color: "var(--trace)" },
-    { id: "map", label: "Map", icon: <Network />, color: "var(--trace)" },
-    { id: "metrics", label: "Metrics", icon: <BarChart3 />, count: counts.metrics, color: "var(--metric)" },
-    { id: "logs", label: "Logs", icon: <ScrollText />, count: counts.logs, color: "var(--log)" },
+    { id: "broker", label: "Broker", icon: <Boxes />, count: counts.broker, color: "var(--trace)" },
+    { id: "messages", label: "Messages", icon: <Inbox />, count: counts.messages, color: "var(--metric)" },
+    { id: "events", label: "Events", icon: <Radio />, count: counts.events, color: "var(--log)" },
+    { id: "firehose", label: "Firehose", icon: <Waypoints />, count: counts.firehose, color: "var(--trace)" },
+    ...(showLedger ? [{ id: "ledger" as Tab, label: "Ledger", icon: <ReceiptText />, count: counts.ledger, color: "var(--metric)" }] : []),
     { id: "env", label: "Environment", icon: <Settings2 /> },
   ];
 
@@ -164,7 +142,7 @@ export default function CodeWorkbench({ lesson, onChecks }: { lesson: Lesson; on
             </button>
           ))}
         </div>
-        <div className="right"><Confirmations run={run} /></div>
+        <div className="right">{run?.vhost && meta?.management_url && <a className="confirm found" href={`${meta.management_url}/#/queues/${encodeURIComponent(run.vhost)}`} target="_blank" rel="noreferrer" title="This run's vhost in the management UI (kept for 10 minutes)">{run.vhost}<ExternalLink /></a>}</div>
       </div>
       <div className="panel-body">
         {tab === "console" && (
@@ -182,14 +160,15 @@ export default function CodeWorkbench({ lesson, onChecks }: { lesson: Lesson; on
             </div>
           )
         )}
-        {tab === "traces" && <TraceView spans={telemetry.spans} backends={backends} focus={focus} logs={telemetry.logs} onShowLogs={(id) => { setLogSpan(id); pick("logs"); }} />}
-        {tab === "map" && <MapView spans={telemetry.spans} onEdge={(s) => jumpToTrace(s.trace_id, s.span_id)} />}
-        {tab === "metrics" && <MetricsView metrics={telemetry.metrics} backends={backends} onExemplar={jumpToTrace} />}
-        {tab === "logs" && <LogsView logs={telemetry.logs} onTrace={jumpToTrace} focusSpan={logSpan} />}
+        {tab === "broker" && <TopologyView snap={snap} peaks={broker.peaks} />}
+        {tab === "messages" && <MessagesView messages={broker.messages} />}
+        {tab === "events" && <EventsView events={broker.events} />}
+        {tab === "firehose" && <FirehoseView trace={broker.trace} user={broker.user} />}
+        {tab === "ledger" && <LedgerView ledger={broker.ledger} />}
         {tab === "env" && (
           <div>
             <table className="env-table"><tbody>
-              <tr><td>command</td><td>{lesson.kind === "collector" ? `otelcol --config=base.yaml --config=${lesson.starter?.filename}, then opentelemetry-instrument python ${lesson.traffic?.filename}` : `${lesson.runtime.auto_instrument === false ? "" : "opentelemetry-instrument "}python ${lesson.starter?.filename ?? "main.py"}`}</td></tr>
+              <tr><td>command</td><td>python {lesson.starter?.filename ?? "main.py"}</td></tr>
               {Object.entries(lesson.env).map(([k, v]) => <tr key={k}><td>{k}</td><td>{v}</td></tr>)}
             </tbody></table>
           </div>

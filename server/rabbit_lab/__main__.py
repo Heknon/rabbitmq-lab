@@ -1,4 +1,4 @@
-"""Entry point: ``python -m rabbit_lab [api|runner|scenario]``."""
+"""Entry point: ``python -m rabbit_lab [api|runner|controller]``."""
 
 from __future__ import annotations
 
@@ -25,8 +25,12 @@ def main() -> None:
         from .runner import create_runner_app
 
         uvicorn.run(create_runner_app(), host=host, port=int(os.getenv("RABBIT_LAB_PORT", "8001")), log_level="warning")
+    elif role == "controller":
+        from .controller import create_controller_app
+
+        uvicorn.run(create_controller_app(), host=host, port=int(os.getenv("RABBIT_LAB_PORT", "8002")), log_level="warning")
     else:
-        sys.exit(f"unknown role {role!r}; expected api or runner")
+        sys.exit(f"unknown role {role!r}; expected api, runner or controller")
 
 
 if __name__ == "__main__":

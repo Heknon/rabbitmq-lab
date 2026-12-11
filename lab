@@ -1,38 +1,14 @@
 #!/usr/bin/env bash
-# RabbitMQ Lab helper. Wraps docker compose (or podman compose) and manages which
-# backend plugins run.
+# RabbitMQ Lab helper. Wraps docker compose (or podman compose).
 set -euo pipefail
 cd "$(dirname "$0")"
 
-# Docker if it's installed, otherwise Podman. Force one with RABBIT_LAB_ENGINE=podman.
 if [ -n "${RABBIT_LAB_ENGINE:-}" ]; then engine=$RABBIT_LAB_ENGINE
 elif command -v docker >/dev/null 2>&1; then engine=docker
 elif command -v podman >/dev/null 2>&1; then engine=podman
 else engine=docker; fi
 compose() { "$engine" compose "$@"; }
-
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
-available() { for d in plugins/backends/*/; do [ -f "$d/plugin.yaml" ] && basename "$d"; done; }
-current() { grep -E '^RABBIT_LAB_BACKENDS=' .env 2>/dev/null | cut -d= -f2 | tr ',' ' '; }
-
-use() {
-  [ $# -gt 0 ] || { echo "usage: ./lab use <backend> [backend...]"; echo "available: $(available | xargs)"; exit 1; }
-  local files="compose.yaml" configs="--config=/app/deploy/collector/base.yaml" ids=""
-  for b in "$@"; do
-    [ -f "plugins/backends/$b/plugin.yaml" ] || { echo "unknown backend '$b' (available: $(available | xargs))"; exit 1; }
-    [ -f "plugins/backends/$b/compose.yaml" ] && files="$files:plugins/backends/$b/compose.yaml"
-    [ -f "plugins/backends/$b/collector.yaml" ] && configs="$configs --config=/app/plugins/backends/$b/collector.yaml"
-    ids="${ids:+$ids,}$b"
-  done
-  local tmp; tmp=$(mktemp)
-  grep -vE '^(RABBIT_LAB_BACKENDS|COMPOSE_PATH_SEPARATOR|COMPOSE_FILE|COLLECTOR_CONFIGS)=' .env 2>/dev/null > "$tmp" || true
-  # COMPOSE_FILE uses ':' everywhere; Compose on Windows defaults to ';'.
-  { echo "RABBIT_LAB_BACKENDS=$ids"; echo "COMPOSE_PATH_SEPARATOR=:"; echo "COMPOSE_FILE=$files"; echo "COLLECTOR_CONFIGS=$configs"; } >> "$tmp"
-  mv "$tmp" .env
-  bold "Backends: $*"
-  echo "Run ./lab up to apply."
-}
-
 open_url() { command -v xdg-open >/dev/null && xdg-open "$1" >/dev/null 2>&1 || command -v open >/dev/null && open "$1" || echo "$1"; }
 
 case "${1:-help}" in
@@ -40,30 +16,24 @@ case "${1:-help}" in
     shift
     compose up -d --build --remove-orphans "$@"
     bold "RabbitMQ Lab is starting: http://localhost:${RABBIT_LAB_PORT:-8000}"
-    echo "Backends: $(current)   ·   ./lab status to check health"
+    echo "Management UI: http://localhost:15672 (guest/guest)   Grafana: http://localhost:3000"
     ;;
-  down) shift; compose down --remove-orphans "$@" ;;
-  reset) compose down -v --remove-orphans ;;
-  use) shift; use "$@" ;;
-  backends)
-    for b in $(available); do
-      mark=" "; for c in $(current); do [ "$c" = "$b" ] && mark="●"; done
-      printf ' %s %-16s %s\n' "$mark" "$b" "$(grep -m1 '^title:' "plugins/backends/$b/plugin.yaml" | cut -d: -f2- | xargs)"
-    done ;;
+  down) shift; compose down --remove-orphans "$@"; "$engine" ps -aq --filter label=rabbitmq-lab.sandbox | xargs -r "$engine" rm -f >/dev/null ;;
+  reset) compose down -v --remove-orphans; "$engine" ps -aq --filter label=rabbitmq-lab.sandbox | xargs -r "$engine" rm -f >/dev/null ;;
   status) compose ps --format 'table {{.Service}}\t{{.State}}\t{{.Status}}' ;;
   logs) shift; compose logs -f --tail=100 "$@" ;;
+  ctl) shift; node=${NODE:-rmq1}; compose exec "$node" rabbitmqctl "$@" ;;
   open) open_url "http://localhost:${RABBIT_LAB_PORT:-8000}" ;;
-  dev) exec scripts/dev.sh ;;
+  test) shift; python3 scripts/test_lessons.py "$@" ;;
   *)
     cat <<USAGE
-RabbitMQ Lab: an interactive OpenTelemetry course.
+RabbitMQ Lab: an interactive RabbitMQ course on a real three-node cluster.
 
   ./lab up                 build and start everything (http://localhost:8000)
   ./lab down               stop (keeps data)    ./lab reset   stop and wipe data
-  ./lab backends           list backend plugins (● = enabled)
-  ./lab use <ids...>       choose backends, e.g. ./lab use victoriametrics jaeger
   ./lab status | logs [svc] | open
-  ./lab dev                run without Docker (API + shop on this machine)
+  ./lab ctl <args>         rabbitmqctl on rmq1 (NODE=rmq2 ./lab ctl ...)
+  ./lab test [lesson...]   check every lesson's solution passes and starter fails
 USAGE
     ;;
 esac

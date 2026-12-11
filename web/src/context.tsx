@@ -74,7 +74,8 @@ export function useLab() {
 export function stackStatus(meta?: Meta, health?: Health) {
   const items: { id: string; label: string; ok: boolean | null; detail: string; group: string }[] = [];
   if (!meta) return items;
-  items.push({ id: "collector", label: health?.collector.mode === "direct" ? "Lab tap (direct)" : "OTel Collector", ok: health ? health.collector.ok : null, detail: health?.collector.detail ?? "checking…", group: "Pipeline" });
+  items.push({ id: "cluster", label: "RabbitMQ cluster", ok: health ? health.cluster.ok : null, detail: health?.cluster.detail ?? "checking…", group: "Lab" });
+  items.push({ id: "runner", label: "Code runner", ok: health ? health.runner.ok : null, detail: health?.runner.detail ?? "checking…", group: "Lab" });
   for (const b of meta.backends.filter((x) => x.enabled)) {
     for (const c of b.components) {
       const h = health?.backends[b.id]?.[c.id];

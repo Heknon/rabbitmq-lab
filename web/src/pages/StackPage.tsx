@@ -1,18 +1,15 @@
-import { ExternalLink, FileCode2, Puzzle } from "lucide-react";
+import { ExternalLink, Puzzle } from "lucide-react";
 import { api } from "../api";
 import { useLab } from "../context";
 import { useAsync } from "../lib/hooks";
-import { highlight } from "../lib/highlight";
 import TopBar from "../components/TopBar";
 import { BackendLogo, SignalBadge } from "../components/ui";
-
-const SIGNAL_OF = (name: string) => name.split("/")[0];
+import { NodesView } from "../components/inspector/BrokerViews";
 
 export default function StackPage() {
   const { meta, health } = useLab();
-  const collector = useAsync(api.collector, []);
+  const cluster = useAsync(api.cluster, [], 5000);
   const plugins = useAsync(api.plugins, []);
-  const pipelines = Object.entries(collector.data?.pipelines ?? {});
 
   return (
     <div className="app">
@@ -22,35 +19,18 @@ export default function StackPage() {
           <h1>Stack &amp; plugins</h1>
 
           <section className="section">
-            <div className="section-head"><h2>Collector pipelines</h2></div>
-            <div className="card">
-              {pipelines.length === 0 ? (
-                <div className="pipeline"><span className="muted">{meta?.collector ? "Collector config isn't mounted into the lab." : "No Collector: the SDK exports straight to the lab."}</span></div>
-              ) : (
-                <div className="pipeline">
-                  {pipelines.map(([name, p]) => {
-                    const sig = SIGNAL_OF(name);
-                    return (
-                      <div key={name} style={{ display: "contents" }}>
-                        <span className="pipeline-name"><span className={`badge ${sig === "traces" ? "badge-trace" : sig === "metrics" ? "badge-metric" : "badge-log"}`}>{name}</span></span>
-                        <div className="pipeline-flow">
-                          {(p.receivers ?? []).map((r) => <span key={r} className="comp receiver">{r}</span>)}
-                          <span className="arrow">→</span>
-                          {(p.processors ?? []).map((r) => <span key={r} className="comp processor">{r}</span>)}
-                          <span className="arrow">→</span>
-                          {(p.exporters ?? []).map((r) => <span key={r} className="comp exporter">{r}</span>)}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-              {collector.data?.files.map((f) => (
-                <details key={f.path} className="plugin-row" style={{ display: "block", padding: 0 }}>
-                  <summary style={{ cursor: "pointer", padding: "10px 16px", display: "flex", gap: 8, alignItems: "center", fontSize: 12.5 }}><FileCode2 style={{ width: 14, height: 14 }} /><span className="mono">{f.path}</span></summary>
-                  <pre className="code-block mono">{highlight(f.content, "yaml")}</pre>
-                </details>
-              ))}
+            <div className="section-head"><h2>The cluster</h2></div>
+            <div className="card" style={{ padding: 0 }}>
+              {cluster.data ? (
+                <>
+                  <p className="muted" style={{ padding: "12px 16px 0", margin: 0 }}>RabbitMQ {cluster.data.version} on Erlang {cluster.data.erlang} · cluster <span className="mono">{cluster.data.cluster_name}</span> · {cluster.data.object_totals.queues ?? 0} queues, {cluster.data.object_totals.connections ?? 0} connections</p>
+                  <NodesView nodes={cluster.data.nodes} />
+                </>
+              ) : <p className="muted" style={{ padding: 16 }}>{cluster.error ? `Management API unreachable: ${cluster.error.message}` : "Loading…"}</p>}
+              <div className="backend-links" style={{ padding: "8px 16px 14px" }}>
+                {meta?.management_url && <a href={meta.management_url} target="_blank" rel="noreferrer">Management UI<ExternalLink /></a>}
+                {meta?.grafana_url && <a href={meta.grafana_url} target="_blank" rel="noreferrer">Grafana<ExternalLink /></a>}
+              </div>
             </div>
           </section>
 
@@ -103,7 +83,7 @@ export default function StackPage() {
             {plugins.data && (
               <p className="subtle" style={{ fontSize: 12.5, marginTop: 12 }}>
                 Check types: {plugins.data.check_types.map((c) => <code key={c} style={{ marginRight: 6 }}>{c}</code>)}
-                {meta && <> · runner: {meta.runner} · OTLP endpoint for learner code: <code>{meta.otlp_endpoint}</code></>}
+                {meta && <> · runner: {meta.runner} · controller: {meta.controller ? "on" : "off"}</>}
               </p>
             )}
             {plugins.data?.errors.length ? <div className="query-error">{plugins.data.errors.join("\n")}</div> : null}

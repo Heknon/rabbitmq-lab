@@ -20,7 +20,10 @@ export interface Backend {
 }
 
 export interface ScenarioService { id: string; title: string; description: string; calls: string[]; role: string; online?: boolean; stats?: ServiceStats | null; changed?: { by: string; at: number; expires: number | null } }
-export interface ServiceStats { chaos: { latency_ms: number; error_rate: number }; requests: number; errors: number; p50_ms: number | null; p95_ms: number | null; rps?: number }
+export interface ServiceStats {
+  role?: string; rate_per_s?: number; counts?: Record<string, number>; chaos?: Record<string, unknown>; blocked?: boolean; last_error?: string | null; active?: boolean;
+  nodes?: { node: string; container: string; detached: boolean }[]; faults?: Record<string, unknown>;
+}
 export interface Scenario { id: string; title: string; description: string; services: ScenarioService[]; runner_env: string[] }
 
 export interface Meta {
@@ -29,8 +32,10 @@ export interface Meta {
   scenario: Scenario | null;
   runs_enabled: boolean;
   runner: "local" | "remote";
-  otlp_endpoint: string;
-  collector: boolean;
+  nodes: string[];
+  management_url: string;
+  grafana_url: string;
+  controller: boolean;
   plugin_errors: string[];
   capabilities: Capability[];
   intellisense?: boolean;
@@ -38,13 +43,12 @@ export interface Meta {
 
 export interface ComponentHealth { ok: boolean; detail: string; mode?: string }
 export interface Health {
-  collector: ComponentHealth;
+  cluster: ComponentHealth & { nodes?: NodeInfo[] };
   runner: ComponentHealth;
   backends: Record<string, Record<string, ComponentHealth>>;
-  tap: Record<string, number>;
 }
 
-export type LessonKind = "code" | "collector" | "query" | "quiz" | "task" | "read" | "experiment" | "incident";
+export type LessonKind = "code" | "config" | "query" | "quiz" | "task" | "read" | "experiment" | "incident";
 export interface LessonOutline {
   id: string; slug: string; title: string; summary: string; kind: LessonKind; minutes: number;
   requires: string[]; concepts: string[]; assumes: string[];
@@ -57,18 +61,20 @@ export interface Pack {
   modules: Module[];
 }
 
-export interface LessonFile { filename: string; language: string; content: string }
+export interface LessonFile { filename: string; language: string; content: string; support?: boolean }
 export interface QuizQuestion { id: string; prompt: string; options?: { id: string; label: string }[]; multiple?: boolean; input?: "text"; kind?: "time" | "query"; language?: string; backend?: string; placeholder?: string }
 export interface Lesson extends LessonOutline {
   module: string; pack: string; body: string;
   checks: { id: string; title: string; type: string }[];
   hints: string[];
-  starter?: LessonFile; solution?: LessonFile; traffic?: LessonFile;
+  starter?: LessonFile; solution?: LessonFile; support: LessonFile[];
   query?: { backend: string; language: string; range_s?: number; examples?: { label: string; query: string }[] };
   quiz?: { questions: QuizQuestion[] };
   tools: string[];
-  scenario?: { chaos?: Record<string, { latency_ms?: number; error_rate?: number }>; load?: number; note?: string };
-  runtime: { service?: string; auto_instrument?: boolean; timeout?: number };
+  scenario?: { chaos?: Record<string, Record<string, unknown>>; load?: number; note?: string };
+  runtime: { timeout?: number };
+  workspace?: { type: "vhost" | "sandbox" | "cluster" } | null;
+  console?: { nodes?: string[] | null; examples: string[]; lab: string[] } | null;
   env: Record<string, string>;
   experiment?: { hypothesis?: string; baseline_s?: number; duration_s?: number; recovery_s?: number; steady_state?: Record<string, unknown> } | null;
   incident?: { duration_s?: number; metrics_only?: boolean } | null;
@@ -77,45 +83,56 @@ export interface Lesson extends LessonOutline {
 export type CheckStatus = "pass" | "fail" | "pending";
 export interface CheckResult { id: string; title: string; type: string; status: CheckStatus; detail: string }
 
-export interface Span {
-  trace_id: string; span_id: string; parent_span_id: string | null; name: string; kind: string;
-  start_ms: number; end_ms: number; duration_ms: number;
-  status: { code: "unset" | "ok" | "error"; message: string };
-  attributes: Record<string, unknown>;
-  events: { name: string; time_ms: number; attributes: Record<string, unknown> }[];
-  links: { trace_id: string; span_id: string; attributes: Record<string, unknown> }[];
-  resource: Record<string, unknown>; service: string; scope: { name: string; version: string };
+export interface QueueInfo {
+  name: string; durable: boolean; exclusive: boolean; auto_delete: boolean; type: string; arguments: Record<string, unknown>;
+  policy: string | null; effective: Record<string, unknown>; node: string; state: string | null; storage_version?: number | null;
+  messages: number; ready: number; unacked: number; persistent: number; consumers: number; memory?: number | null;
+  mirrors: string[]; synced_mirrors: string[]; deleted?: boolean;
 }
-export interface Series {
-  key: string; type: string; instrument: string; service: string; attributes: Record<string, unknown>; time_ms: number;
-  value?: number; count?: number; sum?: number | null; min?: number | null; max?: number | null;
-  bounds?: number[]; bucket_counts?: number[]; scale?: number;
-  positive?: { offset: number; bucket_counts: number[] };
-  exemplars?: { value: number; trace_id: string | null; span_id: string | null }[];
-  history: { time_ms: number; value?: number; count?: number; sum?: number }[];
+export interface ExchangeInfo { name: string; type: string; durable: boolean; auto_delete: boolean; internal: boolean; arguments: Record<string, unknown> }
+export interface BindingInfo { source: string; destination: string; destination_type: string; routing_key: string; arguments: Record<string, unknown> }
+export interface PolicyInfo { name: string; pattern: string; apply_to: string; definition: Record<string, unknown>; priority: number }
+export interface VhostSnapshot {
+  vhost: string; queues: QueueInfo[]; exchanges: ExchangeInfo[]; bindings: BindingInfo[]; policies: PolicyInfo[];
+  consumers: { queue: string; tag: string; prefetch: number; ack_required: boolean; channel: string }[];
+  connections: { name: string; node: string; channels: number; state: string; client: string | null }[];
+  channels: { name: string; prefetch: number; unacked: number; unconfirmed: number; confirm: boolean; state: string }[];
+  stats: Record<string, number>; time: number;
 }
-export interface Metric { name: string; description: string; unit: string; type: string; instrument: string; temporality: string | null; service: string; series: Series[] }
-export interface LogRecord {
-  time_ms: number; severity_text: string; severity_number: number; body: unknown;
-  attributes: Record<string, unknown>; trace_id: string | null; span_id: string | null;
-  resource: Record<string, unknown>; service: string; scope: { name: string };
+export interface DrainedMessage { body: string; routing_key: string; exchange: string; redelivered: boolean; properties: Record<string, unknown>; headers: Record<string, unknown>; death_reason: string | null; death_count: number; json: unknown }
+export interface BrokerEvent { type: string; time: number; t: number; props: Record<string, unknown> }
+export interface TraceRecord { kind: "publish" | "deliver"; target: string; user: string; exchange: string; routing_keys: string[]; routed_queues: string[]; redelivered: boolean; node: string; message_id: string | null; delivery_mode: number | null; body: string; t: number }
+export interface LedgerEntry { id: string; key: string | null; seq: number | null; outcome: string; t: number; attempt: number }
+export interface NodeInfo {
+  name: string; running: boolean; mem_used?: number; mem_limit?: number; mem_alarm?: boolean; disk_free?: number; disk_free_limit?: number; disk_free_alarm?: boolean;
+  fd_used?: number; fd_total?: number; partitions?: string[]; members?: string[]; running_nodes?: string[]; version?: string; container?: string;
 }
-export interface Telemetry { spans: Span[]; metrics: Metric[]; logs: LogRecord[] }
+export interface Peaks { connections: number; channels: number; consumers: number; queues: Record<string, { messages: number; ready: number; unacked: number; consumers: number }> }
+export interface BrokerData {
+  vhost: string; snapshot: VhostSnapshot | Record<string, never>; live?: VhostSnapshot | Record<string, never>; messages: Record<string, DrainedMessage[]>;
+  events: BrokerEvent[]; peaks: Peaks; ledger: LedgerEntry[]; nodes: NodeInfo[]; trace: TraceRecord[]; user?: string;
+}
+export const EMPTY_BROKER: BrokerData = { vhost: "", snapshot: {}, messages: {}, events: [], peaks: { connections: 0, channels: 0, consumers: 0, queues: {} }, ledger: [], nodes: [], trace: [] };
 export interface OutputLine { stream: "stdout" | "stderr" | "system"; text: string; t?: number }
-export interface SignalConfirm { state: "pending" | "found" | "missing" | "unsupported"; url?: string | null; after_ms?: number; trace_id?: string; metric?: string }
 export interface RunSummary {
-  id: string; lesson: string; created: number;
+  id: string; lesson: string; created: number; vhost: string;
   status: "queued" | "running" | "collecting" | "done" | "error";
   exit_code: number | null; duration_ms: number | null;
-  counts: { spans: number; traces: number; metrics: number; series: number; logs: number };
+  counts: { queues: number; exchanges: number; bindings: number; messages: number; events: number; ledger: number };
   checks: CheckResult[];
-  backends: Record<string, { title: string; signals: Partial<Record<Capability, SignalConfirm>> }>;
 }
-export interface RunSnapshot extends RunSummary { output: OutputLine[]; telemetry: Telemetry }
+export interface RunSnapshot extends RunSummary { output: OutputLine[]; broker: BrokerData }
+
+export interface ConsoleEntry { line: string; node: string; code: number; output: string; t: number; duration_ms?: number }
+export interface Workspace {
+  type: "vhost" | "sandbox" | "cluster"; vhost: string; user: string; password: string; ready: boolean; error: string | null;
+  sandbox: { id: string; nodes: { node: string; container: string; image: string }[] } | null;
+  history: ConsoleEntry[]; events: { type: string; time: number; props: Record<string, unknown> }[];
+  management_url?: string; live?: VhostSnapshot;
+}
 
 export interface QueryResult { columns: string[]; rows: unknown[][]; series: { name: string; labels: Record<string, string>; points: [number, number][] }[]; stats: Record<string, unknown>; error: string | null }
 
-export interface CollectorInfo { files: { name: string; path: string; content: string }[]; pipelines: Record<string, { receivers?: string[]; processors?: string[]; exporters?: string[] }>; components: Record<string, string[]> }
 export interface PluginsInfo { backends: Backend[]; lesson_packs: { id: string; title: string; description: string; lessons: number; requires: Pack["requires"]; path: string }[]; scenarios: (Scenario & { path: string })[]; check_types: string[]; errors: string[] }
 
 export interface User { id: string; username: string; display_name: string; role: "admin" | "learner" }
@@ -176,10 +193,14 @@ export const api = {
   verify: (lesson: string) => post<{ checks: CheckResult[] }>(`/api/lessons/${lesson}/verify`),
   setup: (lesson: string) => post<{ applied: string[] }>(`/api/lessons/${lesson}/setup`),
   scenario: () => request<Scenario>("/api/scenario"),
-  chaos: (service: string, body: { latency_ms?: number; error_rate?: number }) => post(`/api/scenario/services/${service}/chaos`, body),
+  chaos: (service: string, body: Record<string, unknown>) => post(`/api/scenario/services/${service}/chaos`, body),
   load: (rps: number) => post("/api/scenario/load", { rps }),
   resetScenario: () => post("/api/scenario/reset"),
-  collector: () => request<CollectorInfo>("/api/collector"),
+  workspace: (lesson: string, reset = false) => post<Workspace>(`/api/lessons/${lesson}/workspace${reset ? "?reset=true" : ""}`),
+  workspaceState: (lesson: string) => request<Workspace>(`/api/lessons/${lesson}/workspace`),
+  consoleRun: (lesson: string, line: string, node: string) => post<ConsoleEntry>(`/api/lessons/${lesson}/console`, { line, node }),
+  check: (lesson: string) => post<{ checks: CheckResult[] }>(`/api/lessons/${lesson}/check`),
+  cluster: () => request<{ nodes: NodeInfo[]; cluster_name: string; version: string; erlang: string; totals: Record<string, number>; object_totals: Record<string, number> }>("/api/cluster"),
   plugins: () => request<PluginsInfo>("/api/plugins"),
   suggest: (backend: string, language: string, kind = "metric") => request<string[]>(`/api/suggest/${backend}?language=${language}&kind=${kind}`),
 };
