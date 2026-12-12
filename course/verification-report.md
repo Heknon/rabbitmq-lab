@@ -15,7 +15,7 @@
 | Lessons | `python3 scripts/test_lessons.py` | 64/64 non-drill lessons pass (28 code, 1 config, 20 task, 6 query, 9 quiz); 49/49 starters and fresh workspaces fail at least one check |
 | Quiz facts | `check_sources.py` plus the quiz answer keys in `test_lessons.py` | 9/9 quiz answer keys accepted; every lesson cites its sources, facts measured in this lab are in `course/evidence/` |
 | Incidents | `python3 scripts/test_incidents.py` | 8/8 evidence during fault, 8/8 fail when healthy, every listed wrong answer rejected (full suite rerun after the reset fix: 8/8) |
-| Experiments | `python3 scripts/test_experiments.py` | 12/12 ran to the end with samples in every phase; 8/8 outcomes as expected; every ratio landed inside one option (node-fault experiments rerun after the reset fix) |
+| Experiments | `python3 scripts/test_experiments.py` | 12/12 ran to the end with samples in every phase; 8/8 outcomes as expected; every ratio landed inside one option (all 12 rerun after the reset fix) |
 | Platform tests | `cd server && python -m pytest -q tests` | 22 passed |
 | Packaging | `docker compose build lab && docker compose up -d` | PASS (image `rabbitmq-lab:local`, web built with bun, `bunx tsc --noEmit` clean) |
 | Air gap | not run | see Not verified |
@@ -111,17 +111,17 @@ Each drill was applied directly by `scripts/test_incidents.py`: reset, 40 orders
 | Experiment | Outcome | Measured |
 |---|---|---|
 | classic-queues/home-node | held | publish rate 40.0 → 33.5 → 38.1 msg/s |
-| classic-queues/one-queue-one-core | ratio: same | 4 queues vs 1: 0.97× (CPU-bound on this 4-core host; the explanation now says so) |
+| classic-queues/one-queue-one-core | ratio: same | 4 queues vs 1: 0.97× and 1.13× in two runs (CPU-bound on this 4-core host; the explanation now says so) |
 | classic-queues/failover | held | 40.0 msg/s throughout |
 | classic-queues/promotion | rejected | billing 17.9 → 3.0 → 40.5 orders/s (unsynchronised mirror not promoted; recovers when rmq2 returns) |
-| classic-queues/mirroring-cost | ratio: some, lower | `exactly 2` 0.58× of unmirrored; `all` 0.81× of `exactly 2` (two runs: 0.55/0.82 and 0.58/0.81) |
+| classic-queues/mirroring-cost | ratio: some, lower | `exactly 2` 0.55× to 0.63× of unmirrored; `all` 0.81× to 0.82× of `exactly 2` (three runs) |
 | operations/partitions | rejected | 40 → 17.0 → 40 msg/s: publishing on rmq1 stopped for about 60 s until rmq3 was declared down (the lesson now teaches this) |
-| operations/memory-alarm | rejected | 40 → 14.3 msg/s |
-| operations/disk-alarm | rejected | 40 → 14.5 msg/s |
-| observing/scrape-cost | ratio: lots | scrape time 29.7× with many queues |
-| scale/credit-flow | rejected | as expected |
-| scale/message-size | ratio: fifth | 100 KB vs 1 KB messages: 0.20× and 0.19× messages/s in two runs (bands moved off 0.2) |
-| scale/backlog-headroom | held | as expected |
+| operations/memory-alarm | rejected | 40 → 14.3 → 24.3 msg/s |
+| operations/disk-alarm | rejected | 40 → 14.1 → 24.1 msg/s |
+| observing/scrape-cost | ratio: lots | scrape time 29.7× and 23.9× with many queues |
+| scale/credit-flow | rejected | PerfTest at about 30,000 msg/s pushed the pipeline below its limit |
+| scale/message-size | ratio: fifth | 100 KB vs 1 KB messages: 0.19× to 0.23× messages/s in three runs (bands moved off 0.2) |
+| scale/backlog-headroom | held | 0.52 → 0.65 → 0.75 |
 
 ## Failures found and fixed
 
