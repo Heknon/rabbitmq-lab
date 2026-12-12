@@ -35,30 +35,76 @@ hints:
 - "`properties=pika.BasicProperties(delivery_mode=pika.DeliveryMode.Persistent)`."
 ---
 
-What survives when a node restarts?
+If a RabbitMQ node restarts—for an upgrade, a crash, or a host reboot—what
+comes back? One of the most common mistakes in RabbitMQ deployments is
+setting `durable=True` on a queue and assuming its messages are safe on
+disk. They aren't.
 
-| Queue | Message | After a restart |
+### Survival takes two settings (plus confirms)
+
+RabbitMQ separates the durability of the **queue definition** from the
+persistence of **each individual message**:
+
+| Queue setting | Message `delivery_mode` | After a broker restart |
 |---|---|---|
-| durable | persistent (`delivery_mode` 2) | the queue and the message are back |
-| durable | transient (`delivery_mode` 1, the default in most clients) | the queue is back, **empty** |
-| non-durable | either | the queue is gone |
+| `durable=True` | `2` (persistent) | Queue **and** messages come back |
+| `durable=True` | `1` (transient — the default in most clients) | Queue comes back, **completely empty** |
+| `durable=False` | `1` or `2` | Queue **and** all its messages are gone |
 
-People set `durable=True` on the queue and assume the job is done. It isn't:
-the messages also have to be published as persistent, or the queue comes back
-empty. And neither setting helps unless the publisher uses confirms: an ack
-for a persistent message means it's on disk.
+```text
+  durable=True         (queue definition saved to disk)
+  + delivery_mode=2    (message payload written to disk)
+  + confirm_delivery() (waits until disk write finishes)
+  ----------------------------------------------------------
+  = survives a broker restart
+```
 
-Persistence costs disk I/O. A classic queue writes persistent messages to its
-message store (small messages go in the queue index); at tens of thousands of
-messages per second that's the limit you hit first. Some data, like metrics
-you'll overwrite in a second, is fine transient. Orders and payments are not.
+Also leave `auto_delete=False` and `exclusive=False` (their defaults) on
+long-lived queues: an `auto_delete` queue is removed when its last consumer
+disconnects, and an `exclusive` queue is deleted as soon as the declaring
+connection closes.
+
+### Why isn't everything persistent by default?
+
+Persistence costs disk I/O. A classic queue writes persistent messages to
+its message store on disk (very small messages are embedded directly in the
+queue index), and confirming them waits for disk flushes. At tens of
+thousands of messages per second, disk throughput and fsync latency are
+usually the first bottleneck you hit.
+
+That's why AMQP lets you choose per message: ephemeral telemetry or cache
+hints that will be superseded in a second can stay transient (`1`) for
+speed, while orders, invoices, and payments must be persistent (`2`).
+
+### Setting both in Pika
+
+```python
+channel.queue_declare("payments", durable=True)
+props = pika.BasicProperties(
+    message_id="pay-1",
+    content_type="application/json",
+    delivery_mode=pika.DeliveryMode.Persistent,  # integer 2
+)
+```
+
+> [!NOTE]
+> `durable`, `exclusive`, and `auto_delete` are fixed at creation time. You
+> cannot flip a non-durable queue to durable in place—you have to delete and
+> recreate it (or migrate to a new queue). Here, the lab provisions a fresh
+> vhost on every run.
 
 ## Try it
 
-The starter declares `payments` and publishes 25 payments, with neither
-setting. Make the queue durable and the messages persistent.
+The starter already enables `channel.confirm_delivery()`, declares queue
+`payments`, and publishes 25 payment messages—but forgets both durability
+settings.
 
-> [!NOTE]
-> `durable`, `exclusive` and `auto_delete` are fixed when a queue is
-> created. To change them you delete and recreate the queue, which is why
-> the lab gives every run a fresh vhost.
+Update the two `TODO`s so that:
+
+1. `payments` is declared with `durable=True`.
+2. Every published message sets `delivery_mode=pika.DeliveryMode.Persistent`
+   (or `2`) in its `BasicProperties`.
+
+Click **Run** and verify that `payments` is durable and holds all 25
+persistent messages.
+

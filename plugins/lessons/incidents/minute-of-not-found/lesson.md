@@ -77,12 +77,35 @@ sources:
 **#platform, 13:12**: *"for about a minute several services got NOT_FOUND for
 their queues, then it fixed itself. Nobody deployed."*
 
+A brief burst of `NOT_FOUND` errors is unsettling: it looks as if someone
+deleted a production queue and recreated it—yet nobody ran a deploy or
+touched the broker, and by the time anyone opens the dashboard, every queue
+is back and healthy. Self-healing incidents are the easiest to shrug off and
+the most dangerous to ignore, because whatever broke for a minute will break
+again.
+
+## How to investigate
+
+Reconstruct what vanished during that window and why only part of the
+pipeline felt it:
+
+- **Did all three broker nodes stay up and reachable?** Check per-node scrape
+  status, uptime, and cluster events in **Grafana** and **Explore**
+  (MetricsQL), and inspect node logs with `rabbitmq-diagnostics log_tail -N 50`.
+- **Which queues failed, and which kept working?** Compare error rates and
+  processing dips across `billing`, `shipping`, `email`, and `reporting`.
+- **What do the affected and unaffected queues have in common?** In the
+  **Management UI** (**Queues** and **Admin → Policies**), compare each
+  queue's home node and replication policy to see why some survived intact.
+
 ## Your job
 
-1. Press **Start incident**. The incident runs for 15 minutes.
-2. Find **when** it happened, **which** node, and **why** only some queues
-   were affected.
-3. Prove it with a query.
+1. Press **Start incident**. The pipeline runs normally for a few minutes,
+   then the brief outage hits and recovers on its own. The incident runs for
+   15 minutes.
+2. Find **when** the errors started, **which** node was unavailable, and
+   **why** only some queues returned `NOT_FOUND`.
+3. Prove the node outage window with a MetricsQL query in **Explore**.
 
 > [!TIP]
 > "It fixed itself" is a clue. Something came back.

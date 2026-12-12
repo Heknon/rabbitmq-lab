@@ -61,15 +61,62 @@ quiz:
     explanation: Drain rate after an outage is often lower than normal throughput because every message comes off disk.
 ---
 
-Your consumers are down: a bad deploy, a database outage. Publishers keep
-going. Messages pile up. How long until RabbitMQ is in trouble, and what
-kind of trouble?
+Imagine a bad deploy or a downstream database outage stops every consumer
+at once, while upstream publishers keep sending traffic at full speed.
+Messages start piling up immediately. **How long until RabbitMQ hits a
+resource alarm—and which resource runs out first?**
 
-When you press **Start experiment**, the lab records 30 s of baseline, then
-runs PerfTest with **2 producers and no consumers** into a durable queue on
-**rmq1** for 60 s: persistent 1 KB messages, with confirms. The chart plots
-rmq1's resident memory as a fraction of its memory watermark. If it ever
-crosses 0.95, the lab stops the producers.
+## Memory vs. disk during a consumer outage
 
-Watch the queue grow in the management UI while it runs. The lab deletes it
-afterwards.
+RabbitMQ protects itself with two cluster-wide resource alarms: a
+**memory alarm** (`vm_memory_high_watermark`) and a **disk alarm**
+(`disk_free_limit`). When *any* node crosses either threshold, the cluster
+blocks **every publisher** until space is freed.
+
+Historically on older RabbitMQ 3.x releases, classic queues held messages
+in RAM until memory pressure forced emergency paging to disk—causing
+sudden latency spikes and memory alarms during consumer outages, which is
+why operators used to configure "lazy queues" explicitly. RabbitMQ 3.12
+changed how classic queues manage memory and paging; in this experiment,
+you will measure how RabbitMQ 3.13 actually behaves when a backlog grows
+unchecked.
+
+Regardless of where messages sit, a high-rate outage consumes storage
+fast: at 50,000 msg/s of 2 KB messages, a single queue accumulates
+**100 MB/s**—**360 GB per hour**—on its leader node and on every mirror.
+In production, operators often pair capacity planning with queue length
+policies (`max-length` or `max-length-bytes`, using dead-lettering or
+`reject-publish`) so one broken consumer group cannot trigger a
+cluster-wide alarm.
+
+## The hidden costs after consumers return
+
+Surviving the outage without hitting an alarm is only half the story. A
+massive backlog carries steep operational costs even after consumers come
+back online:
+
+- **Slower drain rates:** messages paged to disk must be read back off
+  disk to deliver, adding read I/O that often caps drain throughput well
+  below normal steady-state rates.
+- **Longer node restarts:** rebuilding queue indices across millions of
+  queued messages delays recovery if a broker restarts.
+- **Blocking mirror sync:** for mirrored classic queues, restarting a
+  mirror while a huge backlog sits in the queue triggers a long blocking
+  synchronization.
+
+## Run the experiment
+
+When you press **Start experiment**, the lab records 30 seconds of
+baseline, then runs PerfTest with **2 producers and 0 consumers** into a
+durable queue (`perf.backlog`) on **rmq1** for 60 seconds, sending
+persistent 1 KB messages with publisher confirms (`-c 200`).
+
+The chart tracks `rmq1`'s resident memory as a fraction of its memory
+watermark (auto-aborting at `0.95` to protect the node). While it runs:
+
+1. Watch `rmq1`'s memory curve against the `0.8` threshold line.
+2. Open the Management UI's **Queues** tab (or query
+   `rabbitmq_detailed_queue_messages_paged_out` in Explore) to see where
+   the growing backlog is actually going.
+
+The lab cleans up `perf.backlog` automatically when the run finishes.

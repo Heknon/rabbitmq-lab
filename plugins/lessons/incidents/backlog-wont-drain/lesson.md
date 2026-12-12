@@ -70,12 +70,34 @@ sources:
 **#shipping, 11:15**: *"backlog keeps growing. We doubled the workers an hour
 ago, nothing changed."*
 
+Shipments are falling behind SLA. The shipping team followed the usual
+playbook—see a growing queue, double the consumer replicas—yet throughput
+barely budged and the backlog keeps climbing. Throwing more instances at a
+queue only works when the new workers can actually get messages to process.
+
+## How to investigate
+
+Before scaling up again, figure out where the messages are sitting and why
+the extra workers aren't helping:
+
+- **Did incoming load outgrow the fleet, or did throughput stall?** Compare
+  `shipping`'s publish rate against its acknowledge rate on the **Grafana**
+  RabbitMQ dashboard or in **Explore** (MetricsQL).
+- **Where in the queue is the backlog?** Open the **Management UI** →
+  **Queues** → `shipping` and split the total depth into *ready* versus
+  *unacked* messages.
+- **Are all consumers sharing the work?** Scroll to the **Consumers** table
+  on the `shipping` queue page. Check every consumer's channel settings,
+  prefetch count, and delivery activity to see whether traffic is balanced.
+
 ## Your job
 
-1. Press **Start incident**. The incident runs for 15 minutes.
-2. Find **when** the backlog started growing, **where** it is, and **why**
-   more workers didn't help.
-3. Prove it with a query.
+1. Press **Start incident**. Watch the pipeline run normally for a few
+   minutes to see the baseline, then spot when the shipping backlog begins to
+   climb. The incident runs for 15 minutes.
+2. Find **when** the backlog started growing, **where** the queued messages
+   actually are, and **why** adding more workers made no difference.
+3. Prove your finding with a MetricsQL query in **Explore**.
 
 > [!TIP]
 > A queue's depth is two numbers: messages waiting (*ready*) and messages

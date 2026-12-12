@@ -57,30 +57,82 @@ hints:
 - "For `urgent`: `arguments={'x-match': 'any', 'priority': 'high', 'sla': 'gold'}`."
 ---
 
-Two more exchange types:
+Direct and topic exchanges both inspect the routing key. RabbitMQ's other
+two built-in exchange types handle the two opposite extremes: when you don't
+want key matching at all, and when a single flat string key isn't expressive
+enough.
 
-**Fanout** copies every message to every bound queue and ignores the routing
-key. Use it for broadcasts: cache invalidations, config reloads, an audit
-copy of everything. It is the cheapest exchange per message.
+### Fanout: broadcast to everyone
 
-**Headers** routes on the message's headers instead of its key. Each binding
-lists header values and an `x-match` argument:
+A **fanout** exchange ignores the routing key completely and copies every
+published message to **every** queue bound to it.
 
-| `x-match` | A message matches when |
+```text
+  publisher --(any key)--> [ broadcast (fanout) ]
+                              |---> [ audit ]
+                              +---> [ cache ]
+```
+
+Use fanout whenever every subscriber must see every event: cache
+invalidations across all web nodes, live configuration reloads, or tapping
+an audit copy of a stream. Because RabbitMQ skips key matching entirely,
+fanout has the lowest routing overhead of any exchange type—though keep in
+mind that copying one message into *N* queues still costs *N* queue writes.
+
+In Pika, you can omit `routing_key` (or pass anything) when binding to a
+fanout exchange:
+
+```python
+channel.exchange_declare("broadcast", exchange_type="fanout")
+channel.queue_bind("audit", "broadcast")
+```
+
+### Headers: route on unordered attributes
+
+Sometimes the fields you want to route on don't fit a clean left-to-right
+hierarchy—for instance, documents tagged with any mix of `format`, `region`,
+`priority`, and `sla`. Encoding optional attributes into a topic key forces
+awkward placeholders like `pdf.eu.none.gold`.
+
+A **headers** exchange ignores the routing key and inspects the message's
+`headers` dictionary instead (passed in `pika.BasicProperties(headers=...)`).
+The matching rule lives in the **binding's** `arguments` dictionary,
+controlled by the special `x-match` key:
+
+| `x-match` | Message matches when |
 |---|---|
-| `all` | every listed header has that value |
-| `any` | at least one listed header has that value |
+| `"all"` | **every** listed header is present with the exact same value |
+| `"any"` | **at least one** listed header matches |
 
-Headers exchanges are rare in practice. They are slower than topic exchanges,
-and most routing fits in a well-designed topic key. Reach for one when the
-attributes you route on don't have a natural order.
+```python
+channel.exchange_declare("docs", exchange_type="headers")
+channel.queue_bind(
+    queue="pdf-eu",
+    exchange="docs",
+    arguments={"x-match": "all", "format": "pdf", "region": "eu"},
+)
+```
+
+> [!NOTE]
+> Headers exchanges are rare in production. Evaluating header tables on
+> every message is slower than topic matching, and values must match in both
+> value and type (e.g., `"1"` does not match `1`). Prefer a well-designed
+> topic key unless your routing attributes truly have no fixed order.
 
 ## Try it
 
-The lab has declared four queues. The starter publishes four broadcasts and
-five documents with headers. Declare the exchanges `broadcast` (fanout) and
-`docs` (headers), and bind:
+The lab has already declared four queues: `audit`, `cache`, `pdf-eu`, and
+`urgent`. The starter publishes four broadcasts to `broadcast` (with
+different routing keys) and five documents with headers to `docs`.
 
-- `audit` and `cache` to `broadcast`;
-- `pdf-eu` to `docs`, for documents with `format: pdf` **and** `region: eu`;
-- `urgent` to `docs`, for documents with `priority: high` **or** `sla: gold`.
+Complete the two `TODO`s:
+
+1. Declare a **fanout** exchange named `broadcast` and bind `audit` and
+   `cache` to it so both get all 4 broadcasts.
+2. Declare a **headers** exchange named `docs` and bind:
+   - `pdf-eu` to match documents with `format: pdf` **and** `region: eu`;
+   - `urgent` to match documents with `priority: high` **or** `sla: gold`.
+
+Click **Run** and verify that each queue receives only the messages matching
+its rules.
+

@@ -37,36 +37,66 @@ hints:
 - "Declare the queue with `arguments={'x-single-active-consumer': True}`. The broker then delivers to one consumer and keeps the others idle until it goes away."
 ---
 
-A queue is FIFO: messages are **delivered** in the order they were enqueued.
-They are not necessarily **processed** in that order. With two consumers,
-the broker hands out messages in turn, and if consumer A is slow on update
-#1 for an account while consumer B races through update #2 for the same
-account, #2 lands first. Redeliveries reorder too: a requeued message goes
-back to its original position, and a consumer may already have handled what
-came after it.
+RabbitMQ queues are FIFO: messages are **delivered** in the order they were
+enqueued. That does *not* mean they are **processed** in order.
 
-For work where order matters per entity (account balances, a document's
-edits), you need one consumer at a time per queue. Running one process works
-until it dies. **Single active consumer** (SAC) lets you run several: the
-broker delivers to exactly one, the others sit registered but idle, and when
-the active one disconnects the next one takes over, starting from the first
-unacked message.
+The moment you attach a second consumer for high availability, RabbitMQ
+dispatches messages across both workers. Suppose Consumer A receives update #1
+for `acct-a` and hits a slow database query, while Consumer B receives update
+#2 for the same account and finishes in 20 ms. Update #2 commits before update
+#1, corrupting the account's state. Redeliveries can also break order: if a
+consumer crashes and its unacked message is requeued, another consumer may
+already have processed later updates.
 
-```python
-channel.queue_declare("updates", durable=True,
-                      arguments={"x-single-active-consumer": True})
+## High availability without losing order
+
+Running a single consumer process preserves order, but leaves you with zero
+failover when that process crashes or deploys. **Single active consumer**
+(SAC) resolves the tension: you run multiple consumers on the same queue, and
+RabbitMQ delivers exclusively to **one** active consumer while holding the
+others as idle standbys.
+
+```text
+                  ┌─▶ Consumer A (active: gets msgs)
+updates (SAC) ────┤
+                  └─  Consumer B (standby: idle until
+                                  A disconnects)
 ```
 
-The cost: one consumer's throughput per queue. To scale, shard by key into
-several queues (a consistent-hash exchange, or `account_id % N` in the
-routing key), each with its own SAC. That's a later lesson.
+If Consumer A disconnects or cancels, RabbitMQ immediately promotes Consumer B
+to active—starting with any unacked messages that were returned to the queue.
+
+Enable SAC with a queue argument at declaration time:
+
+```python
+channel.queue_declare(
+    "updates",
+    durable=True,
+    arguments={"x-single-active-consumer": True},
+)
+```
+
+> [!WARNING]
+> `x-single-active-consumer` is a **queue argument only**—there is no policy
+> key for it. Every client that declares the queue must pass the same
+> argument, and adding it to an existing queue requires recreating the queue.
+
+## Scaling beyond one worker
+
+The trade-off with SAC is throughput: only one consumer processes a given
+queue at a time. When you need both per-entity ordering *and* horizontal
+scale, shard by entity key across `N` queues (for example, routing by
+`hash(account_id) % N` or using a consistent-hash exchange) and enable SAC on
+each shard. All updates for the same account stay strictly ordered in one
+queue, while different accounts process in parallel across shards.
 
 ## Try it
 
-The starter publishes 60 balance updates across three accounts, each with a
-per-account sequence number, then runs **two** consumers that apply them to
-the ledger. Two updates are slow. The ledger records the order in which each
-account's updates were applied.
+The starter publishes 60 balance updates across three accounts (`acct-a`,
+`acct-b`, `acct-c`), each with a sequence number, and launches **two**
+consumer threads (`A` and `B`). Two of the updates (`upd-1` and `upd-5`) are
+deliberately slow (800 ms), which causes the two active consumers to apply
+updates out of order.
 
-Keep both consumers, but make sure every account's updates are applied in
-order.
+Keep both consumers running so you retain standby failover, and configure
+`updates` so every account's updates are applied strictly in sequence order.

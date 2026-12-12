@@ -52,12 +52,62 @@ quiz:
     explanation: Ask for exactly the numbers you need. `queue_coarse_metrics` has depth (ready, unacked) per queue and little else.
 ---
 
-Two systems measure a RabbitMQ node:
+RabbitMQ ships with **two completely separate telemetry systems**. Because
+both show message rates and queue counts, it is easy to assume the Prometheus
+plugin just wraps the Management UI's data — or that polling the Management
+HTTP API is just as cheap as scraping Prometheus. Neither is true, and on a
+large cluster the architectural difference shows up directly in memory and
+CPU usage.
 
-- the **management plugin's statistics**: what the management UI and the
-  HTTP API (`/api/queues`, `/api/overview`) show;
-- the **Prometheus plugin**: the `/metrics` endpoints you've been querying.
+```text
+  Path 1 — Management stats (pushed to RAM on a timer)
+  objects ──(every 5s)──▶ mgmt_db (RAM) ──▶ /api/* & UI
 
-They overlap but are built differently, and on a big cluster the
-difference matters. Answer the questions; the explanations carry the
-details.
+  Path 2 — Prometheus plugin (pulled on scrape)
+  Erlang core counters ───(on scrape)───▶ /metrics*
+```
+
+## How the management stats collector works
+
+When the management plugin is enabled, every queue, channel, and connection
+process periodically emits statistics events into an in-memory store on its
+node called `mgmt_db`. How often they emit is controlled by
+`collect_statistics_interval` (**5000 ms / 5 s** by default).
+
+When someone opens the Management UI or calls `/api/queues`, the node serving
+that HTTP request fetches stats from every node's `mgmt_db` and aggregates
+them on the fly. Nothing is written to a disk database — it all lives in
+Erlang memory, visible as `mgmt_db` in `rabbitmq-diagnostics memory_breakdown`.
+
+| Aspect | Management stats (`mgmt_db` / `/api/*`) | Prometheus plugin (`/metrics*`) |
+|---|---|---|
+| **Data path** | Every object pushes events into in-memory `mgmt_db` on a timer | Reads core Erlang counters directly when scraped |
+| **Scaling with objects** | Memory and CPU grow with total queues, channels, and connections | `/metrics` stays O(1); `/metrics/detailed` scales only with selected families/vhosts |
+| **Polling cost** | Frequent `/api/queues` calls allocate heavily and can take seconds | Cheap for `/metrics` and targeted `/metrics/detailed` |
+| **Best used for** | Interactive admin & topology management | Production dashboards, history, and alerting |
+
+## Three common production mistakes
+
+1. **Lowering `collect_statistics_interval` for "better graphs".** Cutting
+   the interval from `5000` ms to `500` ms makes every single queue, channel,
+   and connection emit stats **ten times as often**, burning CPU and RAM on
+   every node for UI sparklines nobody watches at sub-second resolution.
+   (This lab sets `collect_statistics_interval = 1000` only because it has a
+   handful of objects and short lessons; keep the default in production and
+   rely on Prometheus for resolution.)
+2. **Polling `/api/queues` from monitoring scripts.** Treating the HTTP API
+   as a metrics backend forces cluster-wide aggregation and large JSON
+   serialisation on every poll. To find a backing-up queue cheaply on a large
+   cluster, scrape `/metrics/detailed?family=queue_coarse_metrics` (filtered
+   by vhost), or run `rabbitmqctl list_queues name messages` on demand.
+3. **Assuming Prometheus needs the management collector.** Because the
+   Prometheus plugin reads core metrics directly, high-scale clusters often
+   set `management_agent.disable_metrics_collector = true` to eliminate
+   `mgmt_db` overhead altogether. You give up rates and counts in the
+   Management UI and HTTP API, while **keeping** full Prometheus metrics and
+   all UI/API topology management (declaring queues, policies, and users).
+
+> [!TIP]
+> Follow the RabbitMQ team's own rule of thumb: use **Prometheus** for
+> monitoring and alerting, and use the **Management UI** for managing
+> topology. Test your understanding with the questions below.

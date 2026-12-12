@@ -70,12 +70,35 @@ sources:
 **#infra, 09:30**: *"rmq1 is pegged at 100% CPU, rmq2 and rmq3 are idle. Do we
 need bigger VMs?"*
 
+The infrastructure team is ready to resize the cluster before peak traffic
+hits. A single overloaded node looks like a classic capacity or queue-placement
+problem—maybe too many heavy queues landed on `rmq1`, or traffic spiked.
+Scaling up hardware is fast, but if a client anti-pattern is burning the CPU,
+bigger VMs will only buy a few weeks before the same node pegs again.
+
+## How to investigate
+
+Check what `rmq1` is actually spending its CPU on before approving larger
+instances:
+
+- **Did message traffic spike or skew onto `rmq1`?** Compare publish, deliver,
+  and ack rates across all three nodes on the **Grafana** RabbitMQ dashboard
+  or in **Explore** (MetricsQL).
+- **Is `rmq1` holding a huge backlog or paging to disk?** Check per-node
+  queue depths and memory usage in the **Management UI** → **Overview** and
+  **Queues** tabs.
+- **What non-message work is happening on `rmq1`?** Look at connection and
+  channel activity per node in **Grafana**, then check the **Management UI**
+  → **Connections** tab to see which client names are active on `rmq1`.
+
 ## Your job
 
-1. Press **Start incident**. The incident runs for 15 minutes.
-2. Find **when** it started, **who** is causing it, and **what** they are
-   doing.
-3. Prove it with a query.
+1. Press **Start incident**. Watch the healthy baseline for a few minutes,
+   then spot when `rmq1`'s load profile changes. The incident runs for 15
+   minutes.
+2. Find **when** `rmq1` got hot, **which** client is responsible, and
+   **what** it is doing.
+3. Prove it with a MetricsQL query in **Explore**.
 
 > [!TIP]
 > Before buying hardware, check the message rates. If they didn't change,

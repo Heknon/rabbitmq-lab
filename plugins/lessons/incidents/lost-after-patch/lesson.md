@@ -81,13 +81,37 @@ sources:
 orders never reached billing."* Billing shipped a deploy around the same time;
 its consumers were paused for a couple of minutes.
 
+Routine OS patching on a single broker node isn't supposed to drop orders—and
+none of the other services (`shipping`, `email`, `reporting`) reported missing
+data. Because billing deployed around the same window, it is tempting to
+blame the consumer deploy and move on. Your job is to reconstruct what
+actually happened during that restart so the same gap doesn't reopen on the
+next maintenance window.
+
+## How to investigate
+
+Combine the timeline in metrics with the cluster's actual queue and policy
+configuration:
+
+- **When did the gap open, and how many orders are missing?** Compare
+  processing counts across `billing` and the other order services in
+  **Grafana** or **Explore** (MetricsQL).
+- **Why did restarting `rmq2` hit `billing` but spare the other queues?**
+  Check each queue's home node, replication status, and matching policy in
+  the **Management UI** (**Queues** and **Admin → Policies**) or via
+  `rabbitmqctl list_queues name policy`.
+- **Why was `billing` empty when it came back?** A durable queue survives a
+  node restart, but queue durability is only half the story—check how
+  messages are being published and what properties they carry.
+
 ## Your job
 
-1. Press **Start incident**. The incident runs for 15 minutes; the patch
-   restart happens a few minutes in.
+1. Press **Start incident**. The incident runs for 15 minutes; the pipeline
+   starts normally, then billing pauses briefly before the patch restart hits
+   `rmq2`.
 2. Find **when** the orders were lost, **why** only billing lost them, and
-   **what** made it possible.
-3. Prove it with a query.
+   **what** made the data loss possible.
+3. Quantify the gap with a MetricsQL query in **Explore**.
 
 > [!TIP]
 > Look at the configuration as well as the graphs: `rabbitmqctl list_queues

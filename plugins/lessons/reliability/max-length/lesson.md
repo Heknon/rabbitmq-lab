@@ -41,38 +41,70 @@ hints:
 - Don't skip to the next order on a nack. That's exactly how the starter loses data.
 ---
 
-A queue with no limit grows until the node runs out of memory or disk. A
-**length limit** caps it: `x-max-length` (messages) or `x-max-length-bytes`
-(bytes), or the policy keys `max-length` and `max-length-bytes`. What happens
-to a message that doesn't fit is the **overflow** setting:
+An unbounded queue is a ticking time bomb. If a downstream database stalls or
+consumers stop keeping up, messages pile up until the RabbitMQ node trips its
+memory or disk alarm. At that point, the broker blocks *every* publisher on
+the node—turning one slow service into a cluster-wide outage.
 
-| `x-overflow` | When the queue is full | The publisher learns |
+**Length limits** protect the broker by capping how much a single queue can
+hold: `x-max-length` caps the message count, and `x-max-length-bytes` caps
+total payload bytes (the policy equivalents are `max-length` and
+`max-length-bytes`). Once a queue reaches its limit, the **`x-overflow`**
+setting decides what happens to incoming traffic:
+
+| `x-overflow` | When the queue is full | What the publisher sees |
 |---|---|---|
-| `drop-head` (default) | the **oldest** message is dropped (or dead-lettered with reason `maxlen`) | nothing |
-| `reject-publish` | the **new** message is refused | a `basic.nack`, if it uses confirms |
-| `reject-publish-dlx` | refused, and dead-lettered | a `basic.nack` |
+| `drop-head` (default) | The **oldest** message is evicted (or dead-lettered with reason `maxlen`) | Nothing—publish succeeds |
+| `reject-publish` | The **newest** message is refused | `basic.nack` (if confirms are on) |
+| `reject-publish-dlx` | The newest message is refused *and* dead-lettered | `basic.nack` (if confirms are on) |
 
-`drop-head` is right for "latest value wins" data. For orders it silently
-throws away the oldest unprocessed order: on this cluster, a queue limited
-to 3 that received `0` to `4` kept `2`, `3`, `4`. `reject-publish` pushes the
-problem back to the publisher, which can slow down and retry, and nothing is
-lost, but **only if the publisher uses confirms and handles the nack**.
+## Choosing an overflow mode
 
-The limit counts **ready** messages only. Messages delivered to a consumer
-and not yet acked don't count: with a prefetch of 5, this lesson's queue
-peaks at 10 ready plus 5 unacked.
+`drop-head` makes sense for "latest state wins" streams like sensor readings
+or live dashboards, where old values are stale anyway. For business events like
+orders, it is dangerous: it silently discards the oldest unprocessed work. On
+this cluster, sending messages `0` through `4` into a queue capped at 3 with
+`drop-head` silently drops `0` and `1` and keeps only `2`, `3`, and `4`.
+
+`reject-publish` flips the behavior into **backpressure**: the queue protects
+its existing messages and tells the publisher to slow down.
+
+```text
+Publisher ──publish──▶ orders (max 10, reject-publish)
+   ▲                         │
+   └── basic.nack (full) ────┘ ──▶ Consumer (20 ms/order)
+```
+
+> [!IMPORTANT]
+> `reject-publish` only prevents data loss if the publisher enables **publisher
+> confirms** (`channel.confirm_delivery()`) and retries on a nack. Without
+> confirms, RabbitMQ still refuses the message when the queue is full, and the
+> publisher never finds out it was dropped.
+
+## What the limit actually counts
+
+Length limits count **ready** messages only—messages waiting in the queue to
+be delivered. Messages already delivered to a consumer and waiting for an ack
+(`unacked`) are not counted. That means a queue with `x-max-length: 10` and a
+consumer with `prefetch_count=5` can hold up to 10 ready plus 5 unacked
+messages in flight at once.
 
 ## Try it
 
-`orders` is limited to **10** messages with `reject-publish`. The starter runs
-a consumer that applies each order to the ledger (20 ms each) and a publisher
-that sends 200 orders as fast as it can, with confirms. When the queue is
-full, the broker nacks, and the starter just moves on.
+The lab pre-declares `orders` with `x-max-length: 10` and
+`x-overflow: reject-publish`. The starter runs a consumer that writes each
+order to the ledger (20 ms latency) alongside a publisher that fires 200
+orders as fast as it can with confirms enabled. Whenever the queue fills up,
+Pika raises `pika.exceptions.NackError`—and the starter currently increments a
+counter and moves on, losing the order.
 
-Change the publisher so that every order gets in: on a nack, wait and retry
-the same order. **Run** checks the ledger for all 200 sequence numbers.
+Fix the publisher so that every order gets through: when `basic_publish` raises
+`pika.exceptions.NackError`, pause briefly (e.g. `time.sleep(0.05)`) and retry
+the **same** order until the broker confirms it. **Run** verifies that `orders`
+never exceeded 10 ready messages and that all 200 sequence numbers reached the
+ledger with zero losses or duplicates.
 
 > [!NOTE]
-> Retrying in a tight loop is fine here because the consumer is fast. In
-> production, back off (and alert): a queue that stays full means the
-> consumers can't keep up.
+> A short fixed sleep works here because the consumer drains steadily. In
+> production, use exponential backoff with jitter and alert when nacks persist:
+> a queue that stays full means your consumers cannot keep up with demand.

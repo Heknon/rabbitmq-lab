@@ -76,16 +76,35 @@ sources:
 **#billing-oncall, 10:42**: *"billing workers are at 100% CPU but the queue
 isn't going down. Did RabbitMQ stop delivering?"*
 
+Customers are waiting on invoices, and the billing queue depth is climbing
+steadily. The on-call engineer sees maxed-out worker CPU alongside a growing
+backlog and assumes the broker stalled—a classic misleading first symptom.
+When workers are pegged yet making no headway, the real question isn't
+whether they're busy; it's what they're spending that CPU on.
+
+## How to investigate
+
+Before jumping to a restart or scaling workers, test three competing
+hypotheses:
+
+- **Did the broker stop delivering?** Check the per-queue *deliver* rate in
+  the **Management UI** and on the **Grafana** RabbitMQ dashboard. If
+  deliveries are high, RabbitMQ is not the bottleneck.
+- **Are workers slow, or is work being discarded?** Compare *deliver*,
+  *redelivered*, and *ack* rates side by side. A healthy worker acknowledges
+  roughly as many messages as it receives.
+- **Is the whole pipeline affected, or just one queue?** Check `shipping`,
+  `email`, and `reporting` in the Management UI or **Explore** (MetricsQL)
+  to isolate the blast radius.
+
 ## Your job
 
-1. Press **Start incident**. The pipeline runs normally for a while, then
-   something changes. The incident runs for 15 minutes.
-2. Find **when** it started, **where** the cause is, and **what** is
-   happening.
-3. Prove it with a query.
-
-Use the **management UI** (per-queue rates: *deliver*, *redelivered*, *ack*),
-the **Grafana** RabbitMQ dashboard and **Explore** with MetricsQL.
+1. Press **Start incident**. The order pipeline runs normally for a few
+   minutes so you can observe the healthy baseline, then something shifts.
+   The incident runs for 15 minutes.
+2. Pinpoint **when** the behavior changed (to the minute), **where** the
+   fault is isolated, and **what** is happening to the messages.
+3. Prove your finding with a MetricsQL query in **Explore**.
 
 "Busy but not making progress" means work is being done and thrown away.
 Compare what is delivered with what is acknowledged.

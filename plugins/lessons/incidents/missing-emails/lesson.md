@@ -70,11 +70,34 @@ sources:
 **#notifications, 14:20**: *"no order emails since the 14:00 deploy. The email
 worker is up and logs nothing."*
 
+Orders are still coming in, customers are being billed, and the notification
+service looks green on every health check—zero errors, zero restarts, zero
+CPU. When a service goes silent without throwing an exception, teams often
+waste twenty minutes tailing worker logs that will never print a line.
+
+## How to investigate
+
+Trace the path of an order from publisher to consumer and pinpoint exactly
+where the trail goes cold:
+
+- **Did orders stop altogether, or only for email?** Compare incoming and
+  processing rates across `email`, `billing`, `shipping`, and `reporting` in
+  **Grafana** or **Explore** (MetricsQL).
+- **Are messages piling up unread, or never entering the queue?** Open the
+  **Management UI** → **Queues** and check `email`'s ready count, consumer
+  count, and publish-in rate.
+- **If the exchange is receiving orders, why aren't they reaching `email`?**
+  Inspect the `orders` exchange in the **Management UI**—compare how each
+  queue is bound and what traffic is actually arriving on the exchange.
+
 ## Your job
 
-1. Press **Start incident**. The incident runs for 15 minutes.
-2. Find **when** it started, **where** the cause is, and **what** changed.
-3. Prove it with a query.
+1. Press **Start incident**. Observe the healthy baseline for a few minutes,
+   then catch the moment email traffic drops off. The incident runs for 15
+   minutes.
+2. Find **when** emails stopped, **where** the break in the path is, and
+   **what** changed.
+3. Prove the drop with a MetricsQL query in **Explore**.
 
 > [!TIP]
 > "Nothing in the logs" is evidence too: the worker isn't failing, it isn't

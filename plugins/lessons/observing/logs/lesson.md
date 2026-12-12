@@ -116,33 +116,64 @@ quiz:
     explanation: "A queue that can't run means consumers can't consume and publishes routed to it are lost (or nacked, with confirms). The others are routine or something to plan for. Alert on metrics where you can; the logs tell you why."
 ---
 
-The metrics tell you **that** something changed. The node logs usually tell
-you **why**. Every line in this quiz was copied from this lab's own nodes
-while the other lessons ran. Only the timestamps were removed.
+Metrics tell you **that** something changed; the node logs tell you **why**.
+A sudden jump in redeliveries or a stalled publisher looks mysterious on a
+graph until a single log line names the consumer timeout, the stopped queue,
+or the memory alarm behind it.
 
-Each node writes its log to standard output in this lab (`docker logs
-rabbitmq-lab-rmq1-1`). On a VM it goes to `/var/log/rabbitmq/rabbit@<host>.log`
-by default. A line looks like this:
+Every log excerpt in this quiz was captured directly from this lab's own
+nodes while other lessons ran (with only the timestamps stripped).
 
+## Where logs live and how to read a line
+
+In this lab each node logs to stdout (`docker logs rabbitmq-lab-rmq1-1`). On
+a VM, logs default to `/var/log/rabbitmq/rabbit@<host>.log`. If you have CLI
+access without SSH to the log files, `rabbitmq-diagnostics log_tail -N 200`
+and `rabbitmq-diagnostics log_tail_stream` stream logs directly from the node.
+
+Every line follows the same structure:
+
+```text
+2026-12-11 19:31:23+00 [error] <0.798986.0> Error on AMQP...
+└─────────┬──────────┘ └──┬──┘ └────┬─────┘ └──────┬───────┘
+      timestamp         level   Erlang PID      message
 ```
-2026-12-11 19:31:23.097469+00:00 [error] <0.798986.0> Error on AMQP connection ...
-```
 
-- the **level**: `debug`, `info`, `warning`, `error`. `info` is the default
-  and is useful: node up/down, mirror promotion and sync, alarms.
-- the **Erlang process id** (`<0.798986.0>`): the connection, channel or
-  queue process that logged it. Lines from one connection share the id.
-- for connection lines, both **addresses**, the **vhost**, the **user**,
-  and the **connection name** the client set (`pipeline-orders`). Name your
-  connections: it's how a log line leads back to a service.
+- **Level** (`debug`, `info`, `warning`, `error`): `info` is the default and
+  worth keeping in production — it records node joins/leaves, mirror
+  promotions, synchronisations, and boot-time resource limits.
+- **Erlang PID** (`<0.798986.0>`): identifies the exact connection, channel,
+  or queue process that logged the event. Grepping for one PID lets you trace
+  a single connection's full story through interleaved traffic.
+- **Client identity**: connection lines include source/destination addresses,
+  vhost, username, and the **connection name** set by the client (such as
+  `pipeline-orders`). Always set a connection name in your apps — it turns an
+  anonymous IP into a service name during an incident.
 
-Things to know before you grep:
+## Four rules before you grep
 
-- **A node logs only what it saw.** A queue's promotion is logged on the
-  node that took over. A client's disconnect is logged on the node the
-  client was connected to. Search every node.
-- **Connection-level errors** close the connection; **channel-level errors**
-  (`Channel error on connection ... channel 1`) close only that channel. A
-  client that doesn't handle channel closes looks "stuck".
-- `rabbitmq-diagnostics log_tail -N 200` and `log_tail_stream` read a
-  node's log through the CLI, without SSH to the log file.
+1. **Every node logs only what it saw.** A client disconnect is logged on the
+   node that accepted the TCP socket. A mirror promotion is logged on the node
+   taking over as leader. Never conclude "the logs are clean" after checking
+   only one node — search the entire cluster.
+2. **Connection errors vs. channel errors.** A connection-level error tears
+   down the whole TCP socket. A channel-level exception (such as a consumer
+   acknowledgement timeout or `NOT_FOUND` on a stopped queue) closes **only
+   that channel** and requeues its unacknowledged messages. Clients that don't
+   handle channel-close callbacks often appear silently "stuck".
+3. **Check boot-time watermarks and alarms.** At startup, each node logs its
+   calculated memory high watermark alongside the total RAM it detected. In
+   containers or shared hypervisors, RabbitMQ can misread host RAM instead of
+   the container's limit — leaving it vulnerable to OOM-kill before an alarm
+   ever fires. And remember: once a memory or disk alarm sets on **any** node,
+   publishers are blocked across the **entire** cluster until it clears.
+4. **Separate routine noise from 3 a.m. pages.** Occasional unexpected TCP
+   closes (short-lived scripts exiting without `connection.close`), routine
+   mirror syncs, and deprecation notices belong in dashboards or backlog
+   tickets. A queue process stopped by its supervisor, or an unsynchronised
+   mirror promotion risking data loss, needs immediate attention.
+
+> [!TIP]
+> Alert on metrics whenever possible, then jump to the node logs to diagnose
+> the root cause. Use the questions below to practise reading real broker
+> events.

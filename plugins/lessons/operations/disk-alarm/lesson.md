@@ -63,18 +63,78 @@ quiz:
     explanation: Anything else filling that partition (logs, core dumps, another service) triggers the alarm too. Give the data directory its own volume on VMs.
 ---
 
-RabbitMQ also watches **free disk space** on the partition holding its data
-directory. When free space falls below `disk_free_limit`, the node raises a
-**disk alarm** and, like a memory alarm, every node blocks publishers.
+Alongside memory, every RabbitMQ node continuously monitors **free disk
+space** on the filesystem holding its data directory (Mnesia/Khepri metadata,
+message stores, and queue indexes). It polls the OS for free space on that
+partition every few seconds — polling more frequently as free space gets
+closer to the threshold.
 
-The lab fakes a full disk by raising rmq3's limit to 1000 GB, more than the
-disk has (`rabbitmqctl set_disk_free_limit 1000GB`). That's also a safe way
-to test your alerts and client behaviour in staging.
+Because RabbitMQ watches the *entire mount point*, anything else filling
+that same partition (unrotated logs, core dumps, or another service) will
+also trip the alarm. On VMs, always mount RabbitMQ's data directory on its
+own dedicated volume.
 
-When you press **Start experiment**: 40 s of baseline, 60 s with rmq3 in
-alarm, then the limit goes back and 50 s of recovery. The order publisher is
-connected to **rmq1**.
+```text
+  Disk monitor (rmq3)
+    │  polls free space on data partition
+    ▼
+  disk_free < disk_free_limit?
+    │  YES
+    ▼
+  Raise disk alarm ──► broadcast to cluster
+                         │
+                         ▼
+               Block all publishers
+               (consumers keep draining)
+```
+
+### Sizing `disk_free_limit` for production
+
+RabbitMQ 3.13 ships with a default `disk_free_limit` of just **`50MB`**. On
+a production VM with gigabytes of RAM and a 100 GB data volume, 50 MB is
+dangerously late: if a traffic spike forces RabbitMQ to page messages from
+RAM to disk, the partition can hit 100% full before the alarm ever stops
+publishers, crashing the node with corrupt or unwritable store files.
+
+Production checklists recommend setting the limit to **at least 1× to 1.5×
+the node's RAM** (or several GB absolute), so a full memory page-out always
+has room to land safely:
+
+```ini
+disk_free_limit.relative = 1.5    # 1.5x total RAM (or e.g. disk_free_limit.absolute = 5GB)
+```
+
+### Why one node's disk matters to the whole cluster
+
+When a client publishes a message to `rmq1`, `rmq1` does not know in advance
+which exchanges and bindings will route that message — it could land on a
+queue (or mirror/quorum replica) stored on `rmq3`. Think about what that
+implies for publishers connected to `rmq1` when `rmq3` runs low on disk.
+
+## Run the experiment
+
+Rather than filling up the container's disk, the lab triggers a real disk
+alarm on **`rmq3`** by raising its threshold above the disk's capacity:
+
+```sh
+rabbitmqctl set_disk_free_limit 1000GB
+```
+
+(This is also a safe, reversible way to drill disk-alarm alerting in
+staging.)
+
+When you press **Start experiment**, the lab will:
+
+1. Record **40 s** of healthy baseline traffic.
+2. Raise **`rmq3`**'s `disk_free_limit` to `1000GB` for **60 s**.
+3. Restore the limit and observe **50 s** of recovery.
+
+The order publisher is connected to **`rmq1`**. Before starting, decide
+whether you expect `rmq3`'s disk alarm to affect only `rmq3` or the entire
+cluster.
 
 > [!TIP]
-> `rabbitmq-diagnostics status` on rmq3 shows `disk_free` and
-> `disk_free_limit` side by side during the fault.
+> During the fault, run `rabbitmq-diagnostics status` on `rmq3` to see
+> `disk_free` and `disk_free_limit` side by side, and `rabbitmq-diagnostics alarms`
+> to confirm the active alarm.
+

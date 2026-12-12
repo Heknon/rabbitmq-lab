@@ -55,36 +55,83 @@ hints:
 - "Publish with `exchange='events'`: the publisher names the exchange and a key, never a queue."
 ---
 
-In your first lesson the publisher sent to the **default exchange**, which
-routes by queue name. Real systems almost never do that. A publisher sends to
-a named **exchange** with a **routing key**, and **bindings** decide which
-queues get a copy:
+In the previous lesson you published through the **default exchange**, which
+routes straight to a queue with the same name. That works when one producer
+talks to one known queue, but it breaks down quickly in a real system.
+
+Suppose your checkout service emits an event whenever an invoice is created.
+Today only the billing worker cares. Next month the email service wants a
+copy too, and the month after that analytics wants one. If the checkout
+service had to publish to `invoices`, `emails`, and `analytics` by name,
+every new consumer would require changing and redeploying the producer.
+
+### Decoupling with exchanges and bindings
+
+AMQP solves this by splitting routing into two halves:
+
+- The **publisher** sends a message to a named **exchange** with a
+  **routing key** describing what happened (for example, `invoice`). It has
+  no idea which queues exist.
+- Each **consumer** declares its own queue and attaches **bindings** between
+  the exchange and that queue, declaring which routing keys it wants.
 
 ```text
-publisher --(key: invoice)--> [events] --binding "invoice"--> invoices
-                                       \--binding "invoice"--> emails
-                                       \--binding "signup" --> emails
+  publisher
+     |  exchange: "events", key: "invoice"
+     v
+  [ events (direct) ]
+     |-- binding "invoice" --> [ invoices ]
+     |-- binding "invoice" --> [ emails ]
+     +-- binding "signup"  --> [ emails ]
 ```
 
-A **direct** exchange delivers a message to every queue bound with exactly
-the message's routing key. One message can land in several queues (each gets
-its own copy) or in none: a key nobody bound is **dropped**, silently.
+A **direct** exchange compares the message's routing key against each
+binding key for an **exact match**:
 
-The point is decoupling. The billing team can add a queue and a binding for
-`invoice` tomorrow, and the publisher doesn't change.
+- If **multiple queues** are bound with `invoice`, every matching queue gets
+  its own independent copy of the message.
+- A single queue can have **multiple bindings** to the same exchange (here,
+  `emails` binds both `invoice` and `signup`).
+- If **no binding** matches the routing key, the exchange **silently drops**
+  the message.
+
+> [!WARNING]
+> Silent drops are a classic RabbitMQ footgun. If a publisher sends key
+> `refund` and no queue is bound to `refund`, RabbitMQ raises no error—the
+> message simply vanishes. Later, in *Messages that go nowhere*, you will
+> learn how to catch unroutable messages instead of losing them.
+
+### Declaring and binding in Pika
+
+Declarations are idempotent—if the exchange or queue already exists with the
+same settings, RabbitMQ leaves it alone:
+
+```python
+channel.exchange_declare("events", exchange_type="direct", durable=True)
+channel.queue_declare("invoices", durable=True)
+channel.queue_bind(queue="invoices", exchange="events", routing_key="invoice")
+```
+
+When publishing, pass `exchange="events"` instead of `""`.
 
 ## Try it
 
-The starter publishes ten events: 5 `invoice`, 3 `signup`, 2 `refund`. Declare
-a durable direct exchange `events`, durable queues `invoices` and `emails`,
-and bind them so that:
+The starter publishes ten events—5 `invoice`, 3 `signup`, and 2 `refund`—but
+currently sends them to the default exchange (`""`) and declares nothing.
 
-- `invoices` gets the invoice events, and only those;
-- `emails` gets invoices *and* signups;
-- refunds go nowhere (nobody wants them yet).
+Update it to:
 
-Don't consume: when your program ends, the lab reads what each queue holds.
+1. Declare a durable **direct** exchange named `events`.
+2. Declare two durable queues: `invoices` and `emails`.
+3. Bind them so `invoices` receives only `invoice` events, `emails` receives
+   both `invoice` and `signup` events, and `refund` events are dropped.
+4. Change `basic_publish` to target `exchange="events"`.
+
+Do **not** consume the messages: when your script finishes, the lab inspects
+what landed in each queue.
 
 > [!TIP]
-> Open the run's vhost in the management UI (link in the broker tab) and look
-> at the exchange's **Bindings** section. It draws the routing table you built.
+> After clicking **Run**, open the run's vhost in the Management UI (linked
+> in the **Broker** tab) and click the `events` exchange. Its **Bindings**
+> panel shows the exact routing table your code built.
+

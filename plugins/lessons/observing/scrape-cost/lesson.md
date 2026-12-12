@@ -52,19 +52,56 @@ quiz:
     explanation: "Scrape aggregated `/metrics` for dashboards and alerts, and `/metrics/detailed` with `family=queue_coarse_metrics` (and a `vhost` filter) for per-queue depth. Reach for per-object only on demand."
 ---
 
-The `/metrics/per-object` endpoint returns a series for every metric of
-every queue, channel and connection. That's convenient on a laptop and
-expensive on a production cluster.
+It is tempting to assume that scraping metrics is "read-only" and therefore
+free. On RabbitMQ, **how** you scrape can turn your monitoring system into a
+self-inflicted outage.
 
-This lab scrapes rmq1's `/metrics/per-object` every 15 s (and throws the
-samples away, keeping only VictoriaMetrics' record of the scrape itself:
-`scrape_duration_seconds` and `scrape_samples_scraped`).
+The `/metrics/per-object` endpoint emits a separate time series for **every**
+metric of **every** queue, channel, and connection on the node. On a laptop
+with ten queues, that response is tiny and instantaneous. On a production
+cluster with thousands of queues, each scrape forces the Erlang VM to walk
+every object, allocate and format hundreds of thousands of text lines, and
+stream megabytes over HTTP — while Prometheus or VictoriaMetrics has to parse
+and index every series:
 
-When you press **Start experiment**, the lab records 60 s of baseline, then
-**declares 5,000 idle queues** on rmq1 in a throwaway vhost, waits 90 s,
-deletes them and watches the recovery. The chart plots how long each
-per-object scrape takes.
+| Endpoint | Series count with `N` queues | Scrape cost as `N` grows |
+|---|---|---|
+| `/metrics` *(aggregated)* | Constant (~100–200 per node) | Flat — barely notices 5,000 extra queues |
+| `/metrics/detailed?family=queue_coarse_metrics&vhost=...` | ~4–6 × queues in selected vhost | Linear, but small and bounded to what you need |
+| `/metrics/per-object` | Tens of metrics × every queue, channel, and connection | Grows steeply: CPU spikes, high cardinality, scrape timeouts |
+
+Worse, scrape timeouts hit at the **exact moment you need metrics most**:
+when a node is already under heavy CPU or memory pressure, slow per-object
+scrapes pile up, fail, and leave blank gaps across your dashboards.
+
+## What this experiment measures
+
+This lab scrapes `rmq1`'s `/metrics/per-object` every 15 seconds (and drops
+the returned metric samples so they don't bloat storage, keeping only
+VictoriaMetrics' own scrape telemetry: `scrape_duration_seconds` and
+`scrape_samples_scraped`). Meanwhile, the regular aggregated `/metrics` job
+keeps scraping all three nodes as usual.
+
+```text
+  0s          60s                   150s          195s
+  ├── baseline ┼── 5,000 idle queues ┼── recovery ──┤
+```
+
+When you press **Start experiment**:
+
+1. **Baseline (60 s)**: records normal scrape duration on the quiet cluster.
+2. **Injection (90 s)**: declares **5,000 idle queues** on `rmq1` in a
+   throwaway vhost — no messages, no consumers, just empty queues.
+3. **Recovery (45 s)**: deletes the 5,000 queues and watches scrape duration
+   drop back to baseline.
+
+After the run finishes, open **Explore** and compare
+`scrape_duration_seconds{job="rabbitmq-per-object"}` against the aggregated
+`scrape_duration_seconds{job="rabbitmq"}` (and check `scrape_samples_scraped`
+for both jobs).
 
 > [!NOTE]
-> Idle queues cost little else: some memory each, a little CPU for their
-> stats. 5,000 is small next to what large clusters carry.
+> 5,000 idle queues is modest compared to real multi-tenant clusters that
+> hold 20,000–50,000 queues. Even when those queues carry zero traffic,
+> scraping `/metrics/per-object` across every node every 15 seconds can burn
+> whole CPU cores and generate millions of time series.

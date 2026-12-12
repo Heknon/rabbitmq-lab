@@ -64,23 +64,67 @@ quiz:
     explanation: "`rabbitmq-diagnostics memory_breakdown` shows where the memory is. In 3.13, classic queues page most messages to disk, so connection and channel memory and binary references often dominate."
 ---
 
-When a node's memory use crosses its **high watermark**, it raises a
-**memory alarm**. Every node in the cluster then **blocks publishing
-connections** until the alarm clears. It's RabbitMQ's back-pressure of last
-resort.
+When a node's resident memory crosses its **high watermark**, it raises a
+**memory alarm** — RabbitMQ's back-pressure of last resort. Rather than
+letting queues grow until the Linux OOM killer terminates the broker,
+RabbitMQ throttles incoming traffic while leaving consumers free to drain
+the backlog.
 
-The lab can't fill a node with gigabytes for you, so it does the next best
-thing: it **lowers rmq2's watermark** to 50 MB, below what the node already
-uses (`rabbitmqctl set_vm_memory_high_watermark absolute 50MB`, the same
-command you'd use to test alerting in staging).
+### What happens to a blocked connection
 
-When you press **Start experiment**: 40 s of baseline, 60 s with rmq2 in
-alarm, then the watermark goes back and 50 s of recovery. The chart plots the
-order publisher's rate. It's connected to **rmq1**.
+When an alarm triggers, RabbitMQ does not throw AMQP errors or nack
+messages. Instead, it marks publishing connections as `blocking` — and the
+moment a connection sends its next publish frame, RabbitMQ:
 
-During the fault, run in the console:
+1. Sends an AMQP `connection.blocked` notification to the client.
+2. Transitions the connection's state to **`blocked`**.
+3. **Stops reading from that client's TCP socket** until the alarm clears
+   (at which point it sends `connection.unblocked` and resumes reading).
+
+In a synchronous client like Python's pika `BlockingConnection`, a blocked
+socket simply makes `basic_publish` hang until the alarm clears — unless the
+client configured `blocked_connection_timeout`, in which case the client
+closes the connection after waiting that long. Production publishers should
+register a callback for `connection.blocked` / `connection.unblocked` so
+they can log and alert immediately instead of silently stalling.
+
+In production, memory alarms are most often triggered by a growing backlog
+(especially unacknowledged messages or large payloads), connection/channel
+leaks, or a queue process falling behind. Running
+`rabbitmq-diagnostics memory_breakdown` shows exactly which subsystem is
+holding the RAM.
+
+### How this experiment simulates an alarm
+
+Rather than pumping gigabytes of traffic into the cluster, the lab safely
+triggers a real memory alarm on **`rmq2`** by lowering its watermark below
+its current memory usage:
 
 ```sh
-rabbitmq-diagnostics alarms               # pick rmq2 in the node selector
-rabbitmqctl list_connections name state
+rabbitmqctl set_vm_memory_high_watermark absolute 50MB
 ```
+
+(This is the same command operators use in staging to verify alerting and
+client `connection.blocked` handling.)
+
+## Run the experiment
+
+When you press **Start experiment**, the lab will:
+
+1. Record **40 s** of healthy baseline traffic.
+2. Lower **`rmq2`**'s memory watermark to `50MB` for **60 s** so it enters a
+   memory alarm.
+3. Restore `rmq2`'s watermark and observe **50 s** of recovery.
+
+The order publisher is connected to **`rmq1`**, *not* `rmq2`. Before you
+start, decide whether you expect publishing on `rmq1` to continue while
+`rmq2` is in alarm.
+
+During the 60 s fault window, run these in the console (switch to `rmq2` for
+`alarms`, and check `list_connections` on `rmq1`):
+
+```sh
+rabbitmq-diagnostics alarms               # inspect active alarms
+rabbitmqctl list_connections name state   # watch running -> blocking -> blocked
+```
+

@@ -49,15 +49,38 @@ hints:
 - "Consume with `channel.basic_consume('hello', on_message)` and `channel.start_consuming()`; stop after ten with `channel.stop_consuming()`."
 ---
 
-A RabbitMQ client opens one **connection** (a TCP socket) and, inside it,
-one or more **channels**. Everything happens on a channel: declaring queues,
-publishing, consuming.
+Before writing code, it helps to see the four moving parts of AMQP and why
+RabbitMQ separates them.
 
-A publisher never puts a message *into a queue*. It publishes to an
-**exchange** with a **routing key**, and the exchange decides which queues get
-a copy. Every vhost has a nameless **default exchange** (`""`) that routes a
-message to the queue whose name equals the routing key. That's why the
-"hello world" of RabbitMQ looks like it publishes straight to a queue.
+### Connections and channels
+
+Your application opens a single **connection**—a long-lived TCP socket to
+the broker. Opening a TCP connection is expensive, so instead of opening one
+per thread or per task, RabbitMQ multiplexes lightweight **channels** inside
+that one connection. Almost every API call you make (declaring queues,
+publishing, consuming, acknowledging) happens on a channel.
+
+### Exchanges, routing keys, and queues
+
+A core RabbitMQ rule surprises many newcomers: **a publisher never sends a
+message directly to a queue.** It always publishes to an **exchange** with a
+**routing key** (a short string label), and the exchange routes the message
+into zero or more queues.
+
+```text
+  producer --(key: "hello")--> [ "" default ]
+                                      |
+                                      v
+  consumer <---(push msg)--- [ queue: hello ]
+     |                                ^
+     +---------(basic_ack)------------+
+```
+
+So why does the "hello world" snippet below look like it publishes straight
+to a queue? Every vhost includes a built-in, nameless **default exchange**
+(`""`). It automatically routes every message to the queue whose name equals
+the routing key. You will move to named exchanges in the next lesson, but
+the default exchange is a handy shortcut for simple point-to-point tests.
 
 ```python
 import os, pika
@@ -68,20 +91,49 @@ ch.queue_declare(queue="hello", durable=True)
 ch.basic_publish(exchange="", routing_key="hello", body=b"hi")
 ```
 
-A consumer asks the broker to **push** messages to a callback, and
-**acknowledges** each one when it's done with it. Until then the message is
-*unacked*: still owned by the broker, so it isn't lost if the consumer dies.
+### Push consumption and manual acks
 
-## Try it
+Rather than polling the broker in a loop, a consumer registers a callback
+with `basic_consume` and enters `start_consuming()`. The broker **pushes**
+messages to your callback as they arrive:
 
-The starter connects and declares nothing. Declare `hello`, publish ten
-messages, then consume all ten, ack each one, and exit.
+```python
+def on_message(ch, method, properties, body):
+    # process body (bytes), then tell the broker it can delete the message
+    ch.basic_ack(delivery_tag=method.delivery_tag)
 
-Your program gets its own vhost on the lab's cluster for every run: `AMQP_URL`
-in the Environment tab points at it. After the run, the Broker tab shows the
-queues your code left behind and every message that went through.
+ch.basic_consume(queue="hello", on_message_callback=on_message)
+ch.start_consuming()
+```
+
+Notice the callback's four arguments: the channel `ch`, delivery metadata
+`method` (which carries the `delivery_tag` identifying this delivery),
+message `properties`, and the raw `body` bytes. Until you call `basic_ack`,
+the message stays **unacked** on the broker—if your process crashes before
+acking, RabbitMQ puts the message back in the queue instead of losing it.
+
+Because `start_consuming()` blocks forever waiting for more messages, a
+short-lived script must call `ch.stop_consuming()` once it has processed
+everything it expects.
 
 > [!NOTE]
 > `durable=True` means the queue *definition* survives a broker restart. It
-> says nothing about the messages in it: that comes later, in
-> *Durable queues and persistent messages*.
+> does not make the *messages* inside it survive a restart—that requires a
+> second setting on each message, covered later in *Durable queues and
+> persistent messages*.
+
+## Try it
+
+The starter opens one connection and one channel, then leaves three `TODO`s:
+
+1. Declare a durable queue named `hello`.
+2. Publish **ten** messages to it through the default exchange (`""`).
+3. Consume all ten messages with manual acks (the default `auto_ack=False`),
+   ack each one using `method.delivery_tag`, and call `stop_consuming()`
+   after the tenth message so the program exits cleanly.
+
+Every time you click **Run**, the lab provisions a fresh, isolated vhost on
+a real three-node cluster and points `AMQP_URL` at it. After the run
+finishes, inspect the **Broker** tab to see the queue you declared and the
+message stats recorded by the cluster.
+

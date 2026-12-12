@@ -71,22 +71,61 @@ sources:
 - "course/evidence/spike.out"
 ---
 
-How fast can one classic queue go? Each queue is **one Erlang process**, and
-one Erlang process runs on one core at a time. Publishers, consumers and acks
-for that queue all go through it.
+Every classic queue in RabbitMQ is backed by **one Erlang process**
+(`rabbit_amqqueue_process`). On the Erlang VM (BEAM), a single process owns a
+single message mailbox and runs on **one scheduler thread (one CPU core) at a
+time**.
 
-When you press **Start experiment**, the lab runs
-[PerfTest](https://perftest.rabbitmq.com/) against **rmq1**:
+That means every operation touching a queue—every publish routed in, every
+delivery pushed to a consumer, and every `basic.ack` coming back—is serialised
+through that single process, one step at a time:
 
-1. **baseline**: 2 publishers and 2 consumers on **one** queue, 100-byte
-   messages, as fast as they can go;
-2. **inject**: 4 publishers and 4 consumers spread over **four** queues on
-   the same node;
-3. it stops, and the rate drops back to the pipeline's background traffic.
+```text
+  1 hot queue (1 process)         4 queues (4 processes)
+  =======================         ======================
+  Core 1: [ queue A  100% ]       Core 1: [ queue 1 ]
+  Core 2: [  idle      0% ]       Core 2: [ queue 2 ]
+  Core 3: [  idle      0% ]       Core 3: [ queue 3 ]
+  Core 4: [  idle      0% ]       Core 4: [ queue 4 ]
+```
 
-The chart plots the cluster's total publish rate. Then answer the questions:
-the first is graded against what this run measured.
+Once a queue process is running continuously on its core, it has hit its
+**single-core ceiling**:
+
+- **Adding more publishers or consumers** to the same queue won't lift the
+  ceiling—in fact, it often makes throughput worse by growing the process's
+  mailbox and garbage-collection overhead.
+- **Scaling the VM up with more cores** won't help a single queue either; one
+  Erlang process still uses at most one core.
+- **Aggregate node CPU can hide the bottleneck.** On an 8-core node, a single
+  queue pinned at 100% of one core only adds 12.5% to the node's average CPU
+  reading. Seeing "30% node CPU" does not guarantee a hot queue has headroom—
+  check per-queue reductions or test splitting the workload across more queues.
+
+To use multiple cores on one node (or multiple nodes across a cluster), you
+need **more queues**, giving BEAM multiple independent processes to schedule in
+parallel.
+
+## Run the experiment
+
+Press **Start experiment** to run [PerfTest](https://perftest.rabbitmq.com/)
+against **`rmq1`** with 100-byte messages in two back-to-back phases:
+
+1. **Baseline (55 s):** 2 publishers and 2 consumers pushing through **one**
+   queue (`perf.one`) as fast as possible.
+2. **Inject (55 s):** 4 publishers and 4 consumers spread across **four**
+   queues (`perf.many-1` through `perf.many-4`) on the same node.
+3. **Recovery (20 s):** PerfTest stops and the cluster returns to background
+   pipeline traffic.
+
+Watch the chart (cluster-wide publish rate in messages/s) and compare the
+baseline plateau against the inject plateau. Then answer the quiz—the first
+question is graded directly against the ratio your run measured.
 
 > [!NOTE]
-> Absolute numbers depend on the machine (this lab's three nodes share one
-> host). The ratio is what carries over to your production VMs.
+> Four queues only beat one queue when the host actually has spare CPU cores
+> available. Because this lab runs all three RabbitMQ nodes and PerfTest on one
+> shared machine, the speedup here can be modest or flat; on a dedicated
+> multi-core production VM, sharding a hot queue is how you break the
+> single-core ceiling. Always check host CPU before blaming a queue.
+

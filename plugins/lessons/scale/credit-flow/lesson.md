@@ -69,22 +69,67 @@ quiz:
     explanation: Flow never errors. It shows up as publishers that are slower than they want to be.
 ---
 
-What happens when publishers send faster than a queue can accept? RabbitMQ
-doesn't drop messages and doesn't buffer them without limit. It slows the
-publishers down with **credit flow**: each stage (connection, channel,
-queue) may send only a limited number of messages to the next before it
-gets more credit. When a queue falls behind, its upstream stages run out of
-credit and the connection stops reading from its TCP socket for a moment.
+What happens when publishers send messages faster than a single queue can
+accept them? RabbitMQ neither drops messages silently nor buffers them in
+memory without bound. Instead, it applies per-process back-pressure called
+**credit flow**.
 
-When you press **Start experiment**, the lab records 30 s of baseline, then
-runs PerfTest with **4 producers each trying to send 25,000 msg/s** (200
-bytes, one queue, one consumer) for 60 s. The chart plots messages per
-second the cluster actually accepted.
+## How Erlang credit flow works
 
-During the run, look at the connections:
+Inside RabbitMQ, every published message travels through a chain of Erlang
+processes:
+
+```text
+TCP socket ──▶ reader ──▶ channel ──▶ queue (1 core)
+               ◀─credit── ◀─credit─── ◀─credit───
+```
+
+Each downstream process grants a fixed budget of **credit** (a message
+count) to the process upstream of it. Every message sent consumes one
+credit; as the downstream process catches up, it returns credit upstream.
+
+When a queue falls behind—because a single classic queue runs on one
+Erlang process and therefore at most one CPU core—its upstream channel
+runs out of credit. The channel stops granting credit to the connection
+reader, and the reader pauses reading from its TCP socket. Once the
+socket's receive buffer fills, TCP flow control throttles the publisher's
+socket automatically. **No messages are dropped, and no publish errors are
+returned.**
+
+## `flow` vs `blocked`
+
+When a connection reader pauses for credit, RabbitMQ reports its state as
+`flow`. It is easy to confuse `flow` with `blocked`, but they mean very
+different things:
+
+| State | Scope | Trigger | Behavior |
+|---|---|---|---|
+| `flow` | One connection | Busy queue or channel along that path | Brief, automatic; flips rapidly between `flow` and `running` |
+| `blocked` | Whole cluster | Memory or disk resource alarm | Persists until the alarm clears; halts all publishers |
+
+Occasional `flow` during traffic bursts is healthy—it means back-pressure
+is working. Connections stuck in `flow` most of the time mean a queue or
+node is saturated: shard the workload across more queues, add consumers,
+or rate-limit publishers.
+
+Because flow control never raises an error or triggers redeliveries, its
+signature in production is subtle: **publisher confirm latency climbs
+while the publish rate hits a flat ceiling**, and publishing connections
+show `flow` in the management UI or `rabbitmqctl`.
+
+## Run the experiment
+
+When you press **Start experiment**, the lab records 30 seconds of
+baseline, then runs PerfTest with **4 producers each targeting 25,000
+msg/s** (100,000 msg/s combined, 200-byte bodies, 1 queue, 1 consumer) for
+60 seconds. The chart plots the cluster's actual accepted message rate.
+
+While the injection is running, inspect the connection states several
+times in the console:
 
 ```sh
 rabbitmqctl list_connections -p / name state
 ```
 
-Run it a few times; the state changes quickly.
+Watch both the throughput plateau on the chart and how quickly connection
+states flip as credit runs out and refills.

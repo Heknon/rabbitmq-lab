@@ -74,46 +74,63 @@ hints:
 - "`rabbitmqadmin -V $VHOST import /tmp/defs.json`. It only adds or updates; it never deletes anything."
 ---
 
-Everything except messages (vhosts, users, permissions, exchanges,
-queues, bindings, policies, parameters) is **definitions**: the
-topology. You can export it as one JSON file and import it into the same
-or another cluster. It's the cheapest backup you'll ever take and the
-first thing you'll want after someone runs the wrong command.
+Everything in RabbitMQ **except messages** — vhosts, users, permissions,
+exchanges, queues, bindings, policies, and runtime parameters (shovels,
+federation) — is called **definitions**. Exporting definitions serialises
+your entire broker topology into a single human-readable JSON file that can
+be version-controlled, diffed, or imported back into the same or another
+cluster.
 
 | Command | Scope |
 |---|---|
-| `rabbitmqctl export_definitions /path/defs.json` | the whole cluster (every vhost, users, permissions) |
-| `rabbitmqadmin export defs.json` | the whole cluster, through the HTTP API |
-| `rabbitmqadmin -V orders export defs.json` | one vhost: exchanges, queues, bindings, policies, parameters |
-| `rabbitmqadmin -V orders import defs.json` | add/update into that vhost |
-| `rabbitmqctl import_definitions /path/defs.json` | add/update cluster-wide |
+| `rabbitmqctl export_definitions /path/defs.json` | Whole cluster (every vhost, users, permissions) via CLI |
+| `rabbitmqctl import_definitions /path/defs.json` | Merge cluster-wide definitions from a file |
+| `rabbitmqadmin export defs.json` | Whole cluster via the management HTTP API |
+| `rabbitmqadmin -V <vhost> export defs.json` | One vhost only (exchanges, queues, bindings, policies, parameters) |
+| `rabbitmqadmin -V <vhost> import defs.json` | Merge definitions into that single vhost |
 
-What to know before you rely on it:
+### How definitions import actually behaves
 
-- **No messages.** Definitions recreate an empty queue. Messages need
-  replication (mirrors, quorum queues) or a shovel, not a backup file.
-- **Import adds and updates, never deletes.** Things that exist and
-  aren't in the file stay. Things that exist and match stay untouched,
-  messages included.
-- **Users come with password hashes.** A full export is a credentials
-  file; store it like one.
-- **Nodes can load a file at boot** with `definitions.local.path` in
-  `rabbitmq.conf`. Handy for rebuilding a cluster from scratch; a trap
-  if the file is stale and someone restarts a node.
+Before relying on definitions in an incident, know four key properties:
 
-Take a nightly `rabbitmqctl export_definitions` on one node and keep a
-few days of them. It costs nothing.
+- **Topology only — no messages.** Importing a queue definition recreates
+  an *empty* queue. Protecting messages requires replication (quorum queues
+  or mirrors) or a shovel, not a JSON backup.
+- **Strictly additive and idempotent.** Import creates anything missing and
+  updates policies/parameters, but **never deletes** objects absent from the
+  file and **never touches messages** inside queues that already exist.
+- **Full exports contain credentials.** User entries include salted password
+  hashes. Treat cluster-wide exports like secrets, not public config files.
+- **Boot-time import is a double-edged sword.** Setting
+  `definitions.local.path` in `rabbitmq.conf` loads a JSON file whenever a
+  node boots — great for bootstrapping fresh clusters, but a trap if the
+  file goes stale and silently re-applies old policies after a restart.
+
+> [!TIP]
+> Schedule a nightly `rabbitmqctl export_definitions` on one cluster node
+> and keep a rolling week of snapshots. It takes milliseconds and saves
+> hours when someone accidentally deletes an exchange (which also wipes
+> every binding attached to it).
 
 ## Try it
 
-Your vhost has a topic exchange `orders` routing to `billing` and
-`shipping`, and a policy `orders-cap`. A colleague is about to run a
-"cleanup" that deletes things it shouldn't.
+Your vhost `$VHOST` has a topic exchange `orders` bound to `billing` (which
+holds 50 messages) and `shipping`, plus a policy `orders-cap`. A colleague
+is about to run a "cleanup" that deletes the wrong objects.
 
-1. Take a backup of your vhost's definitions to `/tmp/defs.json` on rmq1.
-2. Run the cleanup:
+1. **Back up first**: export `$VHOST`'s definitions to `/tmp/defs.json` on
+   `rmq1`:
+   ```sh
+   rabbitmqadmin -V $VHOST export /tmp/defs.json
    ```
+2. **Simulate the accident**: run the two destructive cleanup commands (and
+   optionally run `rabbitmqctl list_bindings -p $VHOST` to see that deleting
+   `orders` wiped its bindings too):
+   ```sh
    rabbitmqadmin -V $VHOST delete exchange name=orders
    rabbitmqctl clear_policy -p $VHOST orders-cap
    ```
-3. Restore what it deleted.
+3. **Restore**: import `/tmp/defs.json` back into `$VHOST` and verify that
+   `orders`, both bindings, `orders-cap`, and `billing`'s 50 messages are
+   all intact.
+

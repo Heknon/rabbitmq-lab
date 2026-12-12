@@ -57,38 +57,76 @@ sources:
 - "course/evidence/spike2.py"
 ---
 
-One classic queue tops out at one core. When a single stream of messages
-outgrows it, split the stream over several queues, each with its own
-consumers. The catch: messages for the same customer, account or order often
-must be processed **in order**, so they must always go to the **same**
-queue.
+When a single classic queue hits its one-core ceiling, the standard fix is
+**sharding**: splitting one logical stream across several queues so BEAM can
+schedule them across multiple cores (and, with different home nodes, across
+multiple nodes).
 
-The **consistent hash exchange** (`x-consistent-hash`, a plugin that ships
-with RabbitMQ) does exactly that. It hashes each message's routing key onto
-a ring, and each bound queue owns a share of the ring proportional to its
-**weight**, which is the binding key:
+The catch is **ordering**. If you scatter messages round-robin across four
+queues, two events for the same customer—say `order.created` followed by
+`order.cancelled`—can land in different queues and be processed out of order by
+concurrent consumers. You want messages with the **same key** (customer,
+account, or order ID) to always land in the **same queue**, while spreading
+different keys evenly across all shards.
 
-```python
-channel.exchange_declare('orders', exchange_type='x-consistent-hash', durable=True)
-channel.queue_bind('orders.1', 'orders', routing_key='1')   # weight 1
+### How `x-consistent-hash` works
+
+RabbitMQ ships with the **consistent hash exchange** plugin
+(`x-consistent-hash`, already enabled on this cluster). Instead of matching a
+routing key against a pattern, it hashes each message's routing key onto a
+hash ring and routes the message to one bound queue:
+
+```text
+  Publish (routing_key = "customer-42")
+                  |
+                  v
+    [ orders (x-consistent-hash) ]
+       |        |        |        |
+    w="1"    w="1"    w="1"    w="1"
+       v        v        v        v
+   orders.1 orders.2 orders.3 orders.4
+              ^
+              +-- customer-42 ALWAYS lands here
 ```
 
-Same key, same queue, every time. Add a queue and only about a quarter of
-the keys move to it, not all of them.
+- **Binding keys are weights.** When binding a queue to an `x-consistent-hash`
+  exchange, the binding key must be a positive integer string (such as `"1"` or
+  `"10"`). Each queue owns a share of the ring proportional to its weight—equal
+  weights produce an even split.
+- **Deterministic affinity.** The same routing key hashes to the same point on
+  the ring every time, so all orders for `customer-42` go to the same shard.
+- **Minimal reshuffling.** If you later add a fifth queue, only about 1/5 of
+  keys move to it instead of reshuffling every key.
+
+```python
+channel.exchange_declare("orders", exchange_type="x-consistent-hash", durable=True)
+channel.queue_bind("orders.1", "orders", routing_key="1")  # weight = 1
+```
+
+Two practical rules make sharding work in production:
+
+1. **Use high-cardinality routing keys.** If every message uses the same
+   routing key (like `"orders"`), every message hashes to the same shard.
+2. **Mind consumer concurrency.** Hashing guarantees per-key order *inside the
+   queue*, not across parallel consumers on the same shard.
 
 ## Try it
 
-The starter publishes 4000 orders from 400 customers into a direct exchange
-and one queue. Change it so that:
+The starter script publishes 4,000 orders across 400 customers into a `direct`
+exchange and a single queue. Update it so that:
 
-- `orders` is a consistent hash exchange;
-- queues `orders.1` to `orders.4` are bound to it with equal weights;
-- each order is published with its **customer id** as the routing key.
+- `orders` is declared as an `x-consistent-hash` exchange;
+- queues `orders.1` through `orders.4` are declared and bound to `orders` with
+  equal weights (`"1"`);
+- each message is published with its **customer ID** (for example,
+  `f"customer-{customer}"`) as the routing key.
 
-Leave the messages in the queues: the lab reads them back and checks that no
-customer appears in two queues, and that the load is roughly even.
+Leave the messages in the queues: the grader inspects all four queues to verify
+that every customer's orders landed in exactly one queue and that each shard
+received a roughly even share.
 
 > [!TIP]
-> Per-key ordering only holds if each queue has one consumer at a time (or
-> single active consumer). Four queues with one consumer each is the usual
-> setup.
+> To preserve strict per-key ordering end to end, run **one consumer per
+> shard** (or enable Single Active Consumer on each shard). Four shards with
+> one consumer each gives you 4x parallelism with per-customer ordering.
+

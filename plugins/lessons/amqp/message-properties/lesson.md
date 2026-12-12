@@ -58,27 +58,75 @@ hints:
 - "`message_id`, `content_type`, `timestamp` and `delivery_mode` are fields of `BasicProperties`; anything else goes in `headers`."
 ---
 
-The body is opaque bytes to RabbitMQ. Everything the broker, and your
-consumers, know about a message is in its **properties**:
+To RabbitMQ, a message body is just opaque bytes—the broker never parses
+JSON, Protobuf, or plain text. Everything the broker needs to handle a
+message properly (like persistence or expiration), and everything a consumer
+or on-call engineer needs *without* decoding the payload, lives in the
+message's **properties**.
 
-| Property | What for |
+```text
+  +---------------------------------------------------+
+  | Properties  (message_id, content_type, timestamp, |
+  |              delivery_mode, headers={...})        |
+  +---------------------------------------------------+
+  | Body        (opaque bytes, e.g. UTF-8 JSON)       |
+  +---------------------------------------------------+
+```
+
+### Standard properties vs. custom headers
+
+AMQP defines a fixed set of standard fields that both RabbitMQ and client
+libraries understand directly, plus an open-ended `headers` dictionary for
+your own application metadata:
+
+| Field | Purpose |
 |---|---|
-| `message_id` | a unique id. Consumers use it to detect duplicates, which *will* happen |
-| `content_type` | how to decode the body: `application/json`, `application/protobuf` |
-| `timestamp` | when it was published (seconds). Lets a consumer measure lag |
-| `delivery_mode` | 2 = persistent: written to disk in a durable queue |
-| `correlation_id`, `reply_to` | request/reply |
-| `expiration` | a per-message TTL in milliseconds, as a string |
-| `headers` | a table of your own keys: tenant, schema version, trace context |
+| `message_id` | Unique ID for this message. Consumers use it to detect duplicates (which *will* happen under at-least-once delivery). |
+| `content_type` | MIME type describing how to decode the body (e.g., `application/json`, `application/protobuf`). |
+| `timestamp` | Unix timestamp in **whole seconds** when published (`int(time.time())`). Lets consumers measure end-to-end queue lag. |
+| `delivery_mode` | `1` = transient (memory only, the default in most clients); `2` = persistent (written to disk in a durable queue). |
+| `correlation_id`, `reply_to` | Pairs a request with its response in RPC / request-reply flows. |
+| `expiration` | Per-message TTL in milliseconds, passed as a **string** (e.g., `"60000"`). |
+| `headers` | Free-form key/value dict for your own fields: `tenant`, schema version, distributed trace IDs, retry counts. |
 
-Properties cost a few bytes and save hours in an incident. "Which order is
-this, when was it sent, and is it the same one we saw before?" is
-unanswerable without them.
+### Setting properties in Pika
+
+Build a `pika.BasicProperties` instance and pass it to `basic_publish` via
+the `properties` keyword argument:
+
+```python
+props = pika.BasicProperties(
+    message_id="ord-1",
+    content_type="application/json",
+    timestamp=int(time.time()),
+    delivery_mode=pika.DeliveryMode.Persistent,  # or 2
+    headers={"tenant": "shop-eu"},
+)
+channel.basic_publish(exchange="", routing_key="orders", body=payload, properties=props)
+```
+
+> [!TIP]
+> Properties cost only a few dozen bytes per message and pay for themselves
+> the first time you debug a production incident. When a queue backs up at
+> 3 a.m., `message_id`, `timestamp`, and `headers` let you answer *"which
+> order is this, how old is it, which tenant owns it, and have we seen it
+> before?"* directly from the Management UI—without guessing how to decode
+> the body.
 
 ## Try it
 
-The starter publishes five orders to queue `orders` with bare bodies. Give
-each one a `message_id` of `ord-<n>`, a JSON content type, a timestamp, a
-`tenant` header copied from the order, and make it persistent.
+The lab has pre-declared queue `orders`. The starter publishes five JSON
+orders with bare bodies and no properties.
 
-When the run ends the lab reads every message back and checks its properties.
+Update the loop so every published message includes a `pika.BasicProperties`
+object with:
+
+- `message_id`: `ord-<n>` (e.g. `ord-1` through `ord-5`),
+- `content_type`: `"application/json"`,
+- `timestamp`: current time as whole Unix seconds (`int(time.time())`),
+- `headers`: `{"tenant": order["tenant"]}`,
+- `delivery_mode`: persistent (`pika.DeliveryMode.Persistent` or `2`).
+
+When you click **Run**, the lab reads all five messages back from `orders`
+and verifies every property and header.
+

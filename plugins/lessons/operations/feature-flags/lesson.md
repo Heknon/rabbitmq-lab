@@ -43,41 +43,62 @@ hints:
 - "`rabbitmqctl enable_feature_flag all`. Then list again: only `khepri_db` (experimental) should be left disabled."
 ---
 
-When you upgrade RabbitMQ, the new version can run in a cluster with
-nodes of the old version. To make that possible, anything that changes
-how nodes talk to each other or store data sits behind a **feature
-flag**. The new code ships with the flag **disabled**, and behaves like
-the old version until someone enables it.
+During a rolling upgrade, a cluster temporarily runs **mixed versions** —
+for example, two nodes on 3.13 talking to one node still on 3.12. If the
+3.13 nodes immediately switched to new internal protocols or metadata
+formats, the 3.12 node would crash or leave the cluster.
 
+RabbitMQ solves this by decoupling **deploying new code** from **activating
+new cluster behaviour**. Every incompatible change sits behind a **feature
+flag** that ships **disabled** until an operator explicitly turns it on:
+
+```text
+  3.12 cluster ──► Upgrade nodes ──► All 3.13 (flags off)
+                   one by one         │
+                                      ▼ enable_feature_flag
+                                     Full 3.13 (one-way!)
 ```
+
+Inspect a cluster's flags with `rabbitmqctl list_feature_flags`:
+
+```text
 $ rabbitmqctl list_feature_flags name state stability
 name                           state     stability
 classic_mirrored_queue_version enabled   required
 message_containers             disabled  stable
 stream_filtering               disabled  stable
 khepri_db                      disabled  experimental
-...
 ```
 
-| `stability` | Meaning |
+| `stability` | What it means |
 |---|---|
-| `required` | Always enabled; nodes refuse to start without it. |
-| `stable` | Safe to enable once every node runs a version that has it. Can't be disabled again. |
-| `experimental` | Not for production. `enable_feature_flag all` skips these. |
+| `required` | Always enabled; nodes refuse to start if a required flag is off. |
+| `stable` | Production-ready. Safe to enable once *every* node supports it. |
+| `experimental` | Preview features (like `khepri_db` in 3.13). Skipped by `enable_feature_flag all`. |
 
-Why it matters on your cluster:
+### Two rules every operator must remember
 
-- **The next upgrade checks them.** A node only joins a cluster, or
-  boots after an upgrade, if the flags it needs are enabled. 3.13
-  requires every flag from 3.12 and earlier to be enabled; 4.x requires
-  the 3.13 ones. Forgetting to enable flags after the last upgrade is a
-  classic reason the next one fails.
-- **Enabling is one-way.** Once enabled, you can't roll the node back to
-  the older version. Enable after the whole cluster is upgraded and
-  you're happy with it, not halfway through.
+1. **Future upgrades enforce them.** A node will refuse to boot into a
+   higher minor/major version if older flags were never enabled. RabbitMQ
+   3.13 requires all 3.12-era flags; 4.x requires all 3.13-era flags.
+   Forgetting to enable flags after an upgrade is one of the most common
+   reasons the *next* upgrade fails.
+2. **Enabling a flag is a one-way ratchet.** You can enable a flag
+   cluster-wide from any single node (`rabbitmqctl enable_feature_flag all`),
+   and it only succeeds when every cluster member supports it. Once enabled,
+   it **cannot be disabled**, and you can no longer roll a node back to the
+   previous version. Always upgrade every node and verify cluster health
+   *before* enabling flags.
 
 ## Try it
 
-This 3-node 3.13 cluster was upgraded from 3.12 some time ago, and
-nobody enabled the new flags. List what's disabled, then enable every
-stable flag.
+This 3-node 3.13 sandbox cluster was upgraded from 3.12 some time ago, and
+nobody enabled the new feature flags afterwards.
+
+1. Run `rabbitmqctl list_feature_flags name state stability` **first** to
+   see which `stable` flags are still disabled.
+2. Enable every stable feature flag across the cluster with
+   `rabbitmqctl enable_feature_flag all`.
+3. List the flags again to confirm that every `stable` flag is now `enabled`
+   and only `khepri_db` (`experimental`) remains `disabled`.
+

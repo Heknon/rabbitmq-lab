@@ -75,53 +75,87 @@ hints:
 - "On sbx2: `rabbitmq-upgrade drain`, then `lab restart sbx2`. Once it's back, look at `orders` again: where's the leader now, and is its mirror synchronised?"
 ---
 
-Restarting a node (to patch the OS, change config, upgrade) is routine.
-Doing it without losing messages or dropping traffic takes three steps.
+Restarting a RabbitMQ node — for OS patching, config changes, or upgrades —
+is routine work, but rebooting blindly can drop messages or stall queues.
+A zero-data-loss restart follows a strict four-stage lifecycle, **one node
+at a time**:
 
-**1. Is it safe?** With classic mirrored queues, a queue survives its
-leader's restart only if a **synchronised** mirror can take over. A
-mirror that joined later and never synced doesn't have the old
-messages; promoting it loses them (or, with the default
-`ha-promote-on-shutdown: when-synced`, the queue just stops until the
-leader returns).
-
+```text
+  1. Pre-flight check   check_if_node_is_mirror_sync_critical
+         │              (sync any unsynced mirrors first)
+         ▼
+  2. Drain node         rabbitmq-upgrade drain
+         │              (close clients, move leaders away)
+         ▼
+  3. Restart & verify   systemctl restart / lab restart
+         │              (auto-revives on boot in 3.13)
+         ▼
+  4. Resync mirrors     list_queues + sync_queue
+                        (before touching the next node!)
 ```
+
+### Stage 1: Verify it is safe to stop
+
+A classic mirrored queue survives its leader shutting down **only** if at
+least one other mirror is **synchronised**. Under `ha-sync-mode: manual`, a
+mirror that joined after messages were published starts empty — promoting it
+loses those messages (or, with the default `ha-promote-on-shutdown:
+when-synced`, the queue becomes unavailable until the old leader returns).
+
+Always run the safety pre-check on the target node before touching it:
+
+```text
 $ rabbitmq-diagnostics check_if_node_is_mirror_sync_critical
 Error:
 There are classic mirrored queues without online synchronised mirrors
 (queues that would potentially lose data if the target node is shut down)
 ```
 
-The quorum queue version is `check_if_node_is_quorum_critical`.
+(For quorum queues, the equivalent check is
+`rabbitmq-diagnostics check_if_node_is_quorum_critical`.)
 
-**2. Drain it.** `rabbitmq-upgrade drain` puts the node in
-**maintenance mode**: it stops accepting client connections, closes the
-ones it has (clients reconnect to the other nodes), and hands its queue
-leaders (mirrored classic, quorum, stream) to other nodes. Your load
-balancer sees the listener go away. `cluster_status` shows the node as
-`marked for maintenance`.
+If it fails, inspect `rabbitmqctl list_queues name pid slave_pids
+synchronised_slave_pids messages` to see which queue lacks a synced mirror,
+then run `rabbitmqctl sync_queue <queue>`. Note that `sync_queue` blocks the
+queue while copying its backlog, so avoid running it during peak traffic if
+the queue is huge.
 
-**3. Restart, then check again.** In 3.13 a node **clears its own
-maintenance flag when it boots**, so it serves clients again as soon as
-it's up. (If you drain and then decide not to restart,
-`rabbitmq-upgrade revive` undoes the drain.) The node that comes back
-holds no queue leaders, and the mirrors it now hosts start empty: with
-`ha-sync-mode: manual` they stay unsynchronised until you sync them.
+### Stage 2: Drain the node
 
-```
-$ rabbitmq-diagnostics check_if_node_is_mirror_sync_critical   # on the node
-$ rabbitmq-upgrade drain                                       # on the node
-$ systemctl restart rabbitmq-server
-$ rabbitmq-diagnostics check_running && rabbitmq-diagnostics check_local_alarms
-$ rabbitmqctl list_queues name pid slave_pids synchronised_slave_pids
-```
+Once the safety check passes, run `rabbitmq-upgrade drain` on the target
+node. This puts it into **maintenance mode**:
 
-Do one node at a time, and wait for mirrors to sync (or quorum queue
-members to catch up) before the next.
+- Stops listening for new client connections (so your load balancer pulls it
+  out of rotation).
+- Gracefully closes existing client connections so apps reconnect to the
+  other nodes.
+- Transfers queue leaders (mirrored classic, quorum, and stream) to peers.
+
+`rabbitmqctl cluster_status` will list the node as `marked for maintenance`.
+(If you change your mind and decide not to restart, `rabbitmq-upgrade revive`
+takes it out of maintenance mode.)
+
+### Stages 3 & 4: Restart, then resync before the next node
+
+In 3.13, a node **clears its maintenance flag automatically when it boots**,
+returning to service as soon as RabbitMQ starts. However, it comes back
+holding **no leaders**, and any mirrors placed back onto it start **empty**.
+With `ha-sync-mode: manual`, those mirrors stay unsynchronised until you
+run `sync_queue` again — if you immediately moved on to restart the next
+node without resyncing, you would put the queue at risk.
 
 ## Try it
 
-This 3-node 3.13 cluster has a mirrored queue `orders` (2 messages)
-whose leader is on **sbx2**. Restart sbx2 without losing those messages,
-leave the cluster fully back in service, and make sure the next node
-could be restarted safely too.
+Your 3-node 3.13 sandbox cluster has a mirrored queue `orders` (`ha-mode:
+exactly`, `ha-params: 2`, `ha-sync-mode: manual`) with **2 messages**, led
+by **`sbx2`**.
+
+1. On `sbx2`, run `rabbitmq-diagnostics check_if_node_is_mirror_sync_critical`
+   and inspect `orders` with `list_queues`.
+2. Synchronise `orders` (`rabbitmqctl sync_queue orders`) and re-run the
+   critical check to confirm `sbx2` is safe to stop.
+3. Drain `sbx2` (`rabbitmq-upgrade drain`), then restart it (`lab restart sbx2`).
+4. Once `sbx2` is back up, inspect `orders` again and run
+   `rabbitmqctl sync_queue orders` a second time so the newly created mirror
+   is synchronised and the next node could be restarted safely too.
+

@@ -75,13 +75,64 @@ quiz:
       or a different design.
 ---
 
-At-least-once delivery means messages are sometimes delivered more than
-once. These questions are about recognising when that's happening and
-what it means for the code you write.
+At-least-once delivery means duplicate deliveries are not an edge case—they
+are a normal part of running a distributed queue. Before taking the quiz,
+make sure you understand five behaviors that trip up engineers in production.
 
-The broker sets `redelivered=True` on a message it has delivered before
-without getting an ack: the consumer's channel closed, it nacked with
-`requeue=True`, or the consumer timed out. The rate of such deliveries is
-`rabbitmq_global_messages_redelivered_total`. A little is normal: deploys and
-restarts cause it. A redelivery rate close to the delivery rate is an
-incident.
+### 1. What `redelivered=True` actually guarantees
+
+When RabbitMQ delivers a message that it previously delivered without
+receiving an `ack`—because the consumer's channel closed, it nacked with
+`requeue=True`, or it timed out—the broker sets `method.redelivered = True`.
+
+Crucially, **the broker cannot know whether the previous consumer finished
+the work before dying:**
+
+```text
+  Consumer 1 crashed...
+   case A: BEFORE doing work   --> skipping loses the job
+   case B: AFTER work, no ack  --> reprocessing runs it twice
+```
+
+Because both cases look identical (`redelivered=True`), neither skipping
+redelivered messages nor blindly reprocessing them is safe on its own. Your
+consumer must be **idempotent**.
+
+### 2. Duplicates can arrive with `redelivered=False`
+
+The `redelivered` flag only tracks **broker-side** redeliveries. If a
+**publisher** sends a message, loses its connection before receiving a
+publisher confirm, and retries, RabbitMQ sees two completely separate
+messages—and delivers the duplicate with `redelivered=False`. Always
+deduplicate using an application-level `message_id`, never the `redelivered`
+flag.
+
+### 3. Spotting a redelivery storm
+
+The broker exposes redeliveries via `rabbitmq_global_messages_redelivered_total`.
+A trickle of redeliveries is normal during deploys and pod restarts. When
+the **redelivery rate equals the delivery rate** while queue depth stays
+flat, messages aren't actually leaving the queue: consumers are stuck in a
+`requeue=True` loop on poison messages or a broken downstream dependency.
+
+### 4. Push (`basic.consume`) vs. polling (`basic.get`)
+
+AMQP also offers `basic.get`, a synchronous pull that fetches at most one
+message per round trip (or returns `basic.get-empty`). Polling an empty
+queue with `basic.get` in a tight loop burns CPU on both client and broker
+serving thousands of empty round trips per second—a climbing
+`rabbitmq_global_messages_get_empty_total` metric is the giveaway. Always
+use push-based `basic.consume` with a prefetch, which costs nothing while
+the queue is idle.
+
+### 5. `consumer_timeout`: unacked messages don't live forever
+
+What if a consumer stays connected but hangs and never acks its messages?
+Since RabbitMQ 3.8 (including 3.13), the broker enforces **`consumer_timeout`**
+(default **30 minutes**). If an unacked delivery exceeds that limit,
+RabbitMQ closes the channel with `PRECONDITION_FAILED` and requeues its
+unacked messages so another worker can pick them up. Jobs that legitimately
+run longer than 30 minutes need a higher timeout or a different design.
+
+Now test your intuition on the five scenarios below.
+

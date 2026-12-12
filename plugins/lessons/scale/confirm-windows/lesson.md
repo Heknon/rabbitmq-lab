@@ -40,41 +40,84 @@ hints:
 - "`tags = [t for t in self.outstanding if t <= m.delivery_tag] if m.multiple else [m.delivery_tag]`"
 ---
 
-A **publisher confirm** is the broker telling you it has taken
-responsibility for a message: routed it, and for a persistent message to a
-durable queue, written it to disk (and to the mirrors). Waiting for each
-confirm before the next publish is correct and slow. Every message costs a
-full network round trip plus the broker's disk batching interval, so a
-publisher that waits gets maybe 1,000 to 3,000 msg/s however fast the
-broker is. At 50,000 msg/s that is not one service, it is twenty.
+A **publisher confirm** is the broker's receipt that it has taken
+responsibility for a message—routed it, and for a persistent message in a
+durable queue, flushed it to disk (and any mirrors). Confirms prevent
+silent loss, but *how* you wait for them decides whether a single
+publisher manages 1,000 msg/s or 50,000 msg/s.
 
-The fix is a **window**: keep up to *N* publishes unconfirmed, and publish
-the next one as confirms come back. The broker numbers the messages on a
-confirm-mode channel 1, 2, 3... (the delivery tag) and confirms them in
-batches: one `basic.ack` with `multiple=true` and `delivery_tag=812` means
-"everything up to 812 is safe". A `basic.nack` means the broker could not
-take those messages (an internal error, or a queue at its length limit with
-`reject-publish`); publish them again.
+## The stop-and-wait bottleneck
 
-How big a window? Big enough to cover the round trip: rate × latency. At
-10,000 msg/s and 5 ms between a VM and the broker that's 50; a few hundred
-covers most networks. Bigger windows mean more messages to republish after
-a connection drops, and more memory if the broker slows down.
+If a publisher sends one message and blocks until its confirm comes back,
+every message pays a full network round trip plus the broker's disk sync
+interval. By Little's Law, a publisher's ceiling is:
 
-On the broker, `rabbitmq_channel_messages_unconfirmed` shows how many
-confirms are outstanding, and `rabbitmq_global_messages_confirmed_total`
-how many it has sent.
+```text
+max rate = window ÷ (RTT + broker disk batching time)
+```
+
+With a window of 1 and just 1 ms of round-trip and disk latency, you cap
+out at 1,000 msg/s—no matter how fast the cluster is. Both your app and
+the broker spend most of their time waiting on the wire.
+
+## Pipelining with a confirm window
+
+The fix is a **confirm window**: keep up to *N* publishes in flight at
+once, and send the next message as confirms arrive.
+
+```text
+WINDOW = 1 (stop-and-wait):
+  pub 1 ─▶ [broker] ─▶ ack 1 ─▶ pub 2 ─▶ [broker] ─▶ ack 2
+
+WINDOW = N (pipelined):
+  pub 1, 2, 3 ... N ─▶ [broker]
+                       [broker] ─▶ ack (tag=N, multiple)
+```
+
+On a confirm-mode channel, RabbitMQ numbers every publish sequentially
+starting at `1, 2, 3...` (its **delivery tag**). To avoid sending one
+confirm frame per message, the broker batches them:
+
+- **`basic.ack` with `multiple=true`** and `delivery_tag=812` means
+  *every* outstanding publish with tag `<= 812` is safely confirmed.
+- **`basic.ack` with `multiple=false`** confirms only that single tag.
+- **`basic.nack`** means the broker could not accept those messages (an
+  internal error, or a queue at its length limit with `reject-publish`).
+  The publisher must retry them, and each retry receives a fresh delivery
+  tag.
+
+> [!IMPORTANT]
+> If you widen the window without handling `multiple=True`, your publisher
+> will only remove `delivery_tag` from its outstanding map and leave all
+> earlier tags stuck forever—filling the window and deadlocking the
+> publisher.
+
+## Sizing the window
+
+To keep the pipe full, set the window above `target rate × RTT`. At
+10,000 msg/s over a 5 ms network, 50 messages are in flight just on the
+wire; a window of **200 to 500** covers most networks and absorbs disk
+batching jitter. Going far higher (tens of thousands) yields diminishing
+returns while increasing client RAM usage and the number of unconfirmed
+messages you must republish if the connection drops.
+
+On the broker, watch `rabbitmq_channel_messages_unconfirmed` (in-flight
+confirms per channel) and `rabbitmq_global_messages_confirmed_total`
+(confirm rate).
 
 ## Try it
 
-The starter is an asynchronous pika publisher (`SelectConnection`) with a
-window of one: correct, and too slow to confirm 20,000 messages in the 8
-seconds the run is allowed. Widen the window and handle confirms that
-cover several messages at once.
+The starter code is an asynchronous pika publisher (`SelectConnection`)
+that publishes 20,000 persistent messages with `WINDOW = 1`. It is correct,
+but too slow to finish inside the 8-second timeout.
+
+1. Raise `WINDOW` to a few hundred so publishes pipeline instead of
+   stalling on every round trip.
+2. Update `on_confirm` to pop every outstanding tag `<= m.delivery_tag`
+   when `m.multiple` is true, while still retrying any `Basic.Nack`.
 
 > [!NOTE]
-> pika's `BlockingConnection` waits for each confirm inside `basic_publish`,
-> so it can only ever have a window of one. Throughput-sensitive publishers
-> use an asynchronous client: `SelectConnection` here, the Java client's
-> `waitForConfirms` in batches or its confirm listener, or a library that
-> wraps one.
+> pika's `BlockingConnection` waits synchronously for each confirm inside
+> `basic_publish`, forcing a window of 1. High-throughput publishers use
+> an asynchronous client—`SelectConnection` here, the Java client's
+> confirm listener or batched `waitForConfirms`, or a wrapper around one.

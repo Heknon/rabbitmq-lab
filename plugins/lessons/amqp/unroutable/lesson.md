@@ -38,29 +38,75 @@ hints:
 - "In production, set the alternate exchange with a policy (`alternate-exchange` key) so you can add it to existing exchanges without redeclaring them."
 ---
 
-A message whose routing key matches no binding is **unroutable**. By
-default the exchange drops it. No error, no log line, and if the publisher
-uses confirms, the broker **acks** it: from the publisher's point of view,
-the message was delivered.
+What happens when a publisher sends a message whose routing key matches
+**no binding** on the target exchange?
 
-This is how messages get lost after a deploy changes a routing key, or when
-a consumer's binding is removed. The only trace is a counter:
+By default, RabbitMQ **silently drops it**. No exception, no broker log
+entry—and here is the part that catches even experienced teams off guard:
+**if the publisher uses confirms, RabbitMQ still sends `basic.ack`.** From
+the exchange's perspective, evaluating the bindings and finding zero matches
+is not an error.
+
+This is a classic way production data disappears after a deploy changes a
+routing key or removes a binding. The publishers see 100% green confirms,
+and the only built-in clue is a single counter climbing:
 `rabbitmq_global_messages_unroutable_dropped_total`.
 
-Two ways to catch them:
+### Two ways to catch unroutable messages
 
-| | How | Who finds out |
+| Mechanism | How it works | Who finds out |
 |---|---|---|
-| **Alternate exchange** | the exchange forwards anything it can't route to another exchange, usually a fanout with one queue | operators, by watching that queue |
-| **`mandatory` flag** | the broker returns the message to the publisher (`basic.return`) | the publisher, which must handle returns |
+| **Alternate exchange** | The exchange forwards any message it can't route to a fallback exchange (usually a `fanout` bound to one catch-all queue). | Operators / monitoring, by alerting on that queue. |
+| **`mandatory=True` flag** | On `basic_publish`, the broker returns unroutable messages back to the publisher (`basic.return`, or `UnroutableError` in Pika confirm mode). | The publisher itself, which must handle returns. |
 
-The alternate exchange needs no client changes and catches every
-publisher's mistakes, so it's the usual choice for shared exchanges.
-`mandatory` is better when the publisher can do something useful with the
-failure.
+An **alternate exchange** requires zero changes to publisher code and
+protects every publisher on a shared exchange at once, making it the
+standard safety net in production. Use `mandatory=True` when the publisher
+itself needs to react immediately (for example, failing an HTTP request).
+
+```text
+  publisher --> [ orders (direct) ]
+              |-- "eu", "us" -> [ known ]
+              |
+              +-- (no match) -> [ orders.unrouted (fanout) ]
+                                      |
+                                      v
+                                [ unrouted ]
+```
+
+### Wiring an alternate exchange in Pika
+
+Declare the fallback fanout exchange and queue first, bind them, and pass
+`alternate-exchange` in the primary exchange's `arguments`:
+
+```python
+channel.exchange_declare("orders.unrouted", exchange_type="fanout", durable=True)
+channel.queue_declare("unrouted", durable=True)
+channel.queue_bind("unrouted", "orders.unrouted")
+
+channel.exchange_declare(
+    "orders",
+    exchange_type="direct",
+    durable=True,
+    arguments={"alternate-exchange": "orders.unrouted"},
+)
+```
+
+> [!TIP]
+> In production, prefer setting `alternate-exchange` via a **RabbitMQ
+> policy** rather than hardcoded declaration arguments. A policy can be
+> attached to an existing exchange at any time without deleting and
+> redeclaring it—and won't clash with clients declaring the exchange without
+> that argument.
 
 ## Try it
 
-The starter declares a direct exchange `orders` bound to queue `known` for
-`eu` and `us`, then publishes twelve orders, four of them for regions nobody
-consumes yet. Those four vanish. Catch them in a queue `unrouted`.
+The starter declares a durable direct exchange `orders` bound to queue
+`known` for keys `eu` and `us`, then publishes 12 confirmed orders—8 for
+`eu`/`us` and 4 for `ap`/`latam`. Run it once as-is: every publish is
+confirmed, yet the 4 `ap` and `latam` orders vanish.
+
+Give `orders` an alternate exchange (a fanout exchange bound to a durable
+queue `unrouted`) so `known` keeps its 8 orders and `unrouted` catches
+exclusively the 4 unroutable ones.
+

@@ -43,34 +43,73 @@ sources:
 - "cmd:rabbitmqctl join_cluster"
 ---
 
-A RabbitMQ **cluster** is a group of nodes that share metadata: users,
-vhosts, exchanges, bindings, policies and queue definitions. (Messages are
-not shared: each classic queue lives on one node, as you saw.) Nodes talk
-over Erlang distribution, and they only accept each other if they share the
-same **Erlang cookie**, a secret in `/var/lib/rabbitmq/.erlang.cookie`.
+A RabbitMQ **cluster** is a group of Erlang nodes that behave as one logical
+broker. Every node in the cluster holds a complete copy of the cluster's
+**metadata** — users, vhosts, permissions, exchanges, bindings, policies, and
+queue definitions — so a client can connect to *any* node and see the same
+topology. Classic queue **messages**, however, are not replicated across the
+cluster; each classic queue still lives on a single home node.
 
-On VMs, clusters are usually formed one of two ways:
+Under the hood, nodes communicate over **Erlang distribution** (TCP port
+`25672` by default), using **EPMD** (the Erlang Port Mapper Daemon, port
+`4369`) to resolve node names like `rabbit@sbx1` to their distribution ports.
+Before two nodes will talk, they authenticate using a shared secret called
+the **Erlang cookie**, stored in `/var/lib/rabbitmq/.erlang.cookie`. If two
+nodes do not have the exact same cookie, they refuse to connect.
 
-- **Peer discovery** in `rabbitmq.conf` (`classic_config` with a fixed node
-  list, DNS, AWS, Consul, etcd...): nodes find each other at first boot.
-- **By hand** (or by Ansible/Chef doing the same): boot each node alone, then
-  join it to an existing member.
+On VMs, clusters are formed in one of two ways:
 
-Joining by hand is four commands on the joining node:
+- **Automatic peer discovery** in `rabbitmq.conf` (`classic_config` with a
+  static list of node names, or dynamic backends like DNS, AWS, Consul, or
+  etcd): each fresh node discovers its peers and joins on first boot.
+- **Manual joining** (or configuration management like Ansible/Chef running
+  the same steps): boot every node standalone, then join each follower to an
+  existing seed node.
 
-```sh
-rabbitmqctl stop_app          # stop RabbitMQ, keep the Erlang VM running
-rabbitmqctl reset             # forget this node's own data
-rabbitmqctl join_cluster rabbit@sbx1
-rabbitmqctl start_app
+Joining a running node by hand takes four commands, and the order matters:
+
+```text
+  Standalone node (sbx2)
+    │
+    ├─ 1. stop_app      Stop RabbitMQ; keep Erlang VM up
+    ├─ 2. reset         Wipe local Mnesia metadata/queues
+    ├─ 3. join_cluster  Fetch schema from rabbit@sbx1
+    └─ 4. start_app     Start RabbitMQ as a member
 ```
 
-`reset` matters: a node that joins takes the cluster's metadata and throws
-away its own. Never join a node that holds messages you need.
+```sh
+rabbitmqctl stop_app                  # stop the broker, keep the Erlang VM up
+rabbitmqctl reset                     # wipe this node's standalone metadata
+rabbitmqctl join_cluster rabbit@sbx1  # attach to the cluster via sbx1
+rabbitmqctl start_app                 # start RabbitMQ with the cluster's state
+```
+
+Why four steps instead of one? `join_cluster` needs the Erlang VM running so
+it can talk to `rabbit@sbx1`, yet it refuses to run while the RabbitMQ
+application is actively serving traffic — hence `stop_app` (not `stop`, which
+would kill the Erlang VM itself). Next, `reset` erases the node's own
+standalone database so it can cleanly adopt the cluster's metadata without
+conflicts. Finally, `start_app` boots RabbitMQ back up; until you run it, the
+node appears as a cluster member but is **not** in the running list.
+
+> [!CAUTION]
+> `rabbitmqctl reset` permanently destroys all queues and messages on that
+> node. Only run it on a fresh or already-drained node — never on a node that
+> holds messages you still need.
 
 ## Try it
 
-You have three **standalone** sandbox nodes, `sbx1`, `sbx2` and `sbx3`, with
-the same cookie. Look at what each one thinks first, then make them one
-cluster of three. The sandbox is yours: break it and press **Reset** to get
-fresh nodes.
+Your sandbox starts with **three standalone nodes** (`sbx1`, `sbx2`, and
+`sbx3`) that already share the same Erlang cookie.
+
+1. Inspect the initial cluster view first by running `rabbitmqctl cluster_status`
+   on any node.
+2. Join `sbx2` and `sbx3` to `rabbit@sbx1` using the four-step sequence above
+   (pick the target node with the console's node selector, or prefix commands
+   with `@sbx2` / `@sbx3`).
+3. Verify with `rabbitmqctl cluster_status` that all three nodes appear under
+   both **Disk Nodes** and **Running Nodes**.
+
+The sandbox is throwaway — if you get stuck or break something, press
+**Reset** to get three fresh nodes.
+

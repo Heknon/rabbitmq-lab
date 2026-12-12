@@ -40,33 +40,80 @@ sources:
 - "deploy/rabbitmq/rabbitmq.conf"
 ---
 
-When a node's memory use crosses the **high watermark**, it raises a memory
-**alarm** and **blocks every publishing connection in the cluster** until
-memory drops again. Consumers keep working, so the backlog drains and the
-alarm clears. That is RabbitMQ protecting itself. If the watermark is set too
-high, the kernel's OOM killer gets there first and the node dies with every
-message still in memory.
+When a RabbitMQ node's memory usage crosses its **high watermark**, it
+raises a **memory alarm** and blocks every publishing connection across the
+cluster until memory drops back below the threshold. **Consumers stay
+unblocked** so they can keep draining queues, freeing memory, and clearing
+the alarm automatically.
 
-The watermark is a fraction of the memory the node *thinks* it has:
+This watermark is RabbitMQ's self-defence mechanism against the Linux **OOM
+killer**. If the watermark is set too high — or calculated from the wrong
+RAM total — the kernel kills the `beam.smp` process before RabbitMQ ever
+raises an alarm, abruptly dropping every connection and losing all
+in-memory messages.
 
-```ini
-vm_memory_high_watermark.relative = 0.6   # the 3.13 default is 0.4
+```text
+  0%                40–60% (watermark)       100% (VM RAM)
+  ├───────────────────────┼─────────────────────┼────────►
+  │ Normal operation      │ Alarm: block        │ Kernel
+  │                       │ publishers, let     │ OOM
+  │                       │ consumers drain     │ killer!
 ```
 
-On a VM, the node normally reads the VM's RAM correctly. It gets it wrong
-when the VM sits in a cgroup or container smaller than the machine (common
-with some VM-image tooling and on Kubernetes), or when other processes share
-the VM. Then the node computes a limit that the OS will never let it reach.
+### How RabbitMQ computes the limit
+
+By default, RabbitMQ compares the Erlang VM's **resident set size (RSS)** —
+what the OS reports the process is actually holding in RAM — against a
+fraction of detected system memory:
+
+```ini
+vm_memory_high_watermark.relative = 0.6   # 3.13 default is 0.4; 4.0 raised it to 0.6
+```
+
+Prefer a **relative** fraction (`0.4`–`0.6`) over a fixed byte count
+(`vm_memory_high_watermark.absolute`): if you later resize the VM, a
+relative watermark scales automatically instead of silently becoming stale.
+
+Why stop at 40–60% instead of 90%? Two reasons:
+
+1. **Erlang GC spikes**: garbage collection copies live data and can briefly
+   double a busy process's memory footprint.
+2. **OS page cache**: Linux needs free RAM to cache message store files on
+   disk; starving the page cache tanks disk throughput.
+
+### The container and shared-VM trap
+
+On a dedicated VM, RabbitMQ usually detects total RAM accurately. It gets
+that number **wrong** when it runs inside a container/cgroup without a
+readable memory limit, or when other heavy processes share the same VM. In
+that case, RabbitMQ sees the *host's* gigabytes of RAM and calculates a
+watermark that the VM or cgroup will never let it reach.
+
+To fix this without giving up a relative watermark, tell RabbitMQ how much
+RAM it actually owns using `total_memory_available_override_value`:
+
+```ini
+total_memory_available_override_value = 4GB
+vm_memory_high_watermark.relative = 0.5   # alarm fires at 2 GiB
+```
 
 ## Try it
 
-The sandbox node runs with **768 MiB** of memory, but on this machine it will
-read the host's RAM (several GB). Write a `rabbitmq.conf` so that the alarm
-fires at **384 MiB**, half the real memory, with the watermark given as a
-fraction. **Run** boots a fresh node with your file and reads
-`rabbitmq-diagnostics status` from it.
+The sandbox container has **768 MiB** of real memory, but RabbitMQ will
+read the underlying host's RAM (many gigabytes) unless you override it.
+
+Edit `rabbitmq.conf` so that:
+
+1. RabbitMQ knows its real memory budget is **768 MiB** (`768MB`).
+2. The memory alarm fires at **384 MiB** — half of the real memory — set as
+   a **relative** watermark (`0.5`), not an absolute byte limit.
+
+Click **Run** to boot a fresh RabbitMQ node with your config and inspect
+`vm_memory_high_watermark_limit` from `rabbitmq-diagnostics status`.
 
 > [!NOTE]
-> Leave headroom on purpose. Garbage collection can briefly double a
-> process's memory, and the OS needs page cache for the message store. 0.4 to
-> 0.6 of real RAM is the usual range; 4.0 raised the default to 0.6.
+> You can also adjust the watermark live on a running node with
+> `rabbitmqctl set_vm_memory_high_watermark <fraction>`, which is useful in
+> an emergency, though it resets on restart unless persisted in
+> `rabbitmq.conf`.
+

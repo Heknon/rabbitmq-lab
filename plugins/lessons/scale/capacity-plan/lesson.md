@@ -103,30 +103,67 @@ quiz:
       backlog's growth, not just its size.
 ---
 
-A RabbitMQ cluster's capacity isn't only "how many messages a second".
-The question an outage asks is: **when consumers stop and publishers
-don't, how long until something breaks, and what breaks first?**
+Steady-state throughput is only half of capacity planning. The question an
+incident actually asks is: **when consumers stop and publishers don't,
+how long until the cluster trips an alarm—and once consumers recover, how
+long until the backlog drains?**
 
-The arithmetic is simple and worth doing before the outage:
+```text
+Queue depth
+  ▲        /\  peak = R_pub × T_outage
+  │       /  \
+  │  +R_pub   \  -(R_cons - R_pub)
+  │     /      \
+  └────/────────\──────────────────▶ time
+      outage    recovery (drain)
+```
 
-1. **Backlog** = publish rate × outage length.
-2. **Bytes** = backlog × average message size (plus overhead on disk).
-3. **Per node** = bytes × copies ÷ nodes, if leaders and mirrors are spread
-   evenly. They often aren't; use the busiest node.
-4. **Time to the alarm** = (free disk − `disk_free_limit`) ÷ bytes per
-   second arriving on that node. When a node crosses its disk or memory
-   limit, it raises an alarm and every publisher in the cluster is
-   blocked.
-5. **Time to drain** = backlog ÷ (consumer capacity − publish rate).
+## Five-step outage sizing
 
-On 3.13 the backlog of a classic queue lives mostly on disk, so disk is
-usually the limit that matters. The default `disk_free_limit` is 50 MB,
-far too low for production: set it to at least the RAM size, so the node
-can still write what memory holds when the alarm fires (the lab cluster
-uses 1 GB).
+You can work out your survival window and recovery time on the back of an
+envelope before an outage ever happens:
 
-Watch `rabbitmq_queue_messages_bytes` and `rabbitmq_queue_messages` (the
-backlog), `rabbitmq_disk_space_available_bytes` against
-`rabbitmq_disk_space_available_limit_bytes`, and the rate at which the
-backlog grows: that rate divided into the free space is your time to the
-alarm.
+1. **Backlog count:** `backlog = publish rate × outage duration`
+2. **Raw payload bytes:** `bytes = backlog × average message size`.
+   Treat this as a floor—on disk, headers, AMQP properties, and queue
+   index entries add extra overhead.
+3. **Per-node storage:** `bytes per node = bytes × copies ÷ nodes`,
+   assuming leaders and mirrors are spread evenly. If placement is skewed,
+   size for the **busiest** node.
+4. **Time to the disk alarm:**
+   `time to alarm = (free disk − disk_free_limit) ÷ node bytes/s`.
+   When *any* node crosses its disk or memory limit, it raises an alarm
+   and blocks **every publisher in the cluster**.
+5. **Time to drain:**
+   `time to drain = backlog ÷ (consumer capacity − publish rate)`.
+   Only **spare consumer capacity** (`consumer capacity − publish rate`)
+   drains the backlog while live traffic keeps arriving. Consumers sized
+   exactly for normal traffic *never* catch up.
+
+For example, at 10,000 msg/s of 1 KB messages (10 MB/s), a 10-minute
+outage (600 s) builds 6,000,000 messages (6 GB). With 2 copies across 3
+nodes, each node takes `6 GB × 2 ÷ 3 = 4 GB` (about 6.7 MB/s per node).
+If consumers recover at 15,000 msg/s while publishers keep sending
+10,000 msg/s, the 5,000 msg/s surplus drains those 6,000,000 messages in
+1,200 s (20 minutes).
+
+## Why disk runs out before RAM on 3.13
+
+Since RabbitMQ 3.12, classic queues behave like the old *lazy* mode: they
+page almost the entire backlog to disk and keep only a small batch near
+the head in RAM. Size **disk** for outage backlogs; size **RAM** for
+connections, channels, unacknowledged messages in flight, and queue
+metadata.
+
+> [!IMPORTANT]
+> RabbitMQ's default `disk_free_limit` is just **50 MB**—far too small
+> for production. Set it to at least **1× RAM** (this lab uses 1 GB) so a
+> node always has room to flush memory safely when an alarm fires.
+
+## What to alert on
+
+Monitor `rabbitmq_queue_messages` and `rabbitmq_queue_messages_bytes`,
+compare `rabbitmq_disk_space_available_bytes` against
+`rabbitmq_disk_space_available_limit_bytes`, and alert on **backlog
+growth rate** (time-to-full), not just static queue depth. Now work
+through the production scenario below.

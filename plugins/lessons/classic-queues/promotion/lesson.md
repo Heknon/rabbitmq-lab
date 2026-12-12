@@ -75,22 +75,69 @@ sources:
 - "course/evidence/unsynced_promotion.py"
 ---
 
-In the last lesson, killing a leader was fine: its mirror was synchronised.
-This time the mirror is **behind**.
+In the failover experiment, killing the leader went smoothly because its mirror
+was **synchronised**. What happens when a leader disappears and its only
+remaining mirror is **unsynchronised**?
 
-When you press **Start experiment**, the lab:
+RabbitMQ faces an unavoidable trade-off—you cannot have both availability and
+zero message loss:
 
-1. turns the pipeline's normal mirroring off for `billing` and slows billing's
-   consumers, so a backlog builds;
-2. after 30 s adds a policy that mirrors `billing` to a second node with
-   `ha-sync-mode: manual`: the new mirror starts empty;
-3. at 60 s **stops rmq2** cleanly, the way you would for patching, for 60 s;
-4. starts it again and watches 60 s of recovery.
+- **Promote the unsynchronised mirror (`always`):** the queue stays available
+  immediately, but every message the mirror was missing is **permanently
+  lost**.
+- **Refuse to promote (`when-synced`):** no messages are lost (they remain safe
+  on the original leader's disk), but the queue goes **unavailable** until the
+  original leader comes back online.
 
-Watch the queue in the console during the fault: `rabbitmqctl list_queues -p
-pipeline name state messages slave_pids synchronised_slave_pids`.
+Two policy keys let you make this choice separately for planned shutdowns vs
+sudden crashes:
+
+| Policy key | Applies to | Default | Behaviour when mirror is unsynced |
+|---|---|---|---|
+| `ha-promote-on-shutdown` | Graceful node stop (patching, restart) | **`when-synced`** | Refuses promotion; waits for leader to return |
+| `ha-promote-on-failure` | Uncontrolled crash / node death | **`always`** | Promotes mirror; keeps queue up, loses missing messages |
+
+The defaults reflect a sensible bet: on a **clean shutdown**, the stopped node
+will probably be back in a few minutes with its disk intact, so RabbitMQ
+protects your data. On an **uncontrolled crash**, the node might be gone for
+hours, so RabbitMQ prioritizes availability.
+
+### Preparing a node for maintenance
+
+Because of `ha-promote-on-shutdown: when-synced`, simply stopping a node for
+patching can take mirrored queues offline if their mirrors aren't synced.
+Before stopping a node, a safe runbook either:
+
+1. Checks `list_queues ... synchronised_slave_pids` and syncs any behind
+   mirrors led by that node, **or**
+2. Runs `rabbitmq-upgrade drain` to put the node into **maintenance mode**,
+   which transfers mirrored leaders to synchronised mirrors on other nodes and
+   closes client connections so apps reconnect elsewhere before shutdown.
+
+## Run the experiment
+
+Press **Start experiment** to test the hypothesis against a real maintenance
+stop:
+
+1. **0–30 s:** the lab disables normal mirroring on `billing` and slows its
+   consumers so a backlog builds up.
+2. **At 30 s:** a policy mirrors `billing` to a second node with
+   `ha-sync-mode: manual`—so the new mirror joins **empty** and falls behind
+   the backlog.
+3. **At 60 s (Fault, 60 s):** the lab **stops `rmq2` cleanly** (just like a
+   patching restart).
+4. **At 120 s (Recovery, 60 s):** `rmq2` starts back up.
+
+During the fault, inspect `billing` in the console:
+
+```sh
+rabbitmqctl list_queues -p pipeline name state messages slave_pids synchronised_slave_pids
+```
+
+Watch `billing`'s `state` and processing rate on the chart, then answer the
+quiz.
 
 > [!NOTE]
-> This is the classic surprise of a 3.x maintenance window: the cluster
-> "has mirrors", the node goes down for 5 minutes, and a queue is down for
-> exactly those 5 minutes.
+> This is one of the most common surprises in a 3.x maintenance window: the
+> dashboard shows "mirrored queues", a node is stopped cleanly for 5 minutes
+> of patching, and a critical queue goes offline for those exact 5 minutes.

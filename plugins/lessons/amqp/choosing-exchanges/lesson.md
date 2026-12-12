@@ -75,19 +75,63 @@ quiz:
       many queues each message lands in.
 ---
 
-No code this time: design decisions. Every answer has a reason, and the
-explanations are worth reading even when you get it right.
+No code in this lesson—instead, you will make the topology decisions that
+engineers face before writing a single line of Pika. Before taking the quiz,
+make sure three core design principles are solid in your head.
 
-A quick reference before you start:
+### 1. Picking the right exchange type
 
 | Exchange | Routes on | Typical use |
 |---|---|---|
-| default (`""`) | the queue's name | tests, request/reply to a known queue |
-| direct | the whole routing key | commands to a named worker pool |
-| topic | key patterns with `*` and `#` | events consumed by several teams |
-| fanout | nothing: copies to every bound queue | broadcasts |
-| headers | header values with `x-match` | rare; attribute-based routing |
+| default (`""`) | exact queue name | quick tests, RPC replies to a known queue |
+| `direct` | exact full routing key | commands to a specific worker pool |
+| `topic` | dot-separated patterns (`*`, `#`) | domain events consumed by multiple teams |
+| `fanout` | nothing (copies to all bound queues) | broadcasts where every listener needs every event |
+| `headers` | message header values (`x-match`) | rare; unordered attribute routing |
 
-Remember two things while you choose: a queue with several consumers splits
-the work between them, and every extra queue a message lands in is another
-copy for the broker to store and deliver.
+When designing a **topic** exchange for domain events (like orders across
+regions), structure keys from general to specific—for example
+`<entity>.<action>.<region>`. New teams can then bind `order.#` (everything)
+or `order.paid.eu` (one slice) without changing the publisher. Remember the
+wildcard rules: `*` matches **exactly one word** (so `audit.*` matches
+`audit.login`, not `audit` or `audit.login.failed`), while `#` matches **zero
+or more words**.
+
+### 2. Competing consumers vs. broadcast
+
+One of the most important distinctions in RabbitMQ is **how many queues**
+your consumers share:
+
+```text
+  Work sharing (1 queue)      Broadcast (fanout, N queues)
+  [ billing ] -> worker 1     [ prices ] -+-> [ q-1 ] -> app 1
+              -> worker 2                 +-> [ q-2 ] -> app 2
+  (each msg -> ONE worker)    (each msg -> EVERY instance)
+```
+
+- **Want to scale work across identical workers?** Put all of them on **one
+  shared queue** (*competing consumers*). RabbitMQ hands each message to
+  exactly one worker. Giving each worker its own queue bound to the same key
+  would duplicate every job across every worker.
+- **Want every running instance to receive every message** (for example,
+  dropping an in-memory cache when prices change)? Use a **fanout** exchange
+  where each instance declares its own **exclusive, auto-delete queue** and
+  binds it. When an instance shuts down, its temporary queue disappears
+  automatically.
+
+### 3. Where broker CPU actually goes
+
+At high throughput (say 50,000 msg/s), it is tempting to worry about whether
+a direct exchange is faster than a topic exchange. In reality, exchange
+routing is cheap compared to what happens *after* routing: **enqueuing,
+writing to disk, and delivering each copy**.
+
+> [!IMPORTANT]
+> **Fan-out multiplies work.** A single message fanned out to 30 queues
+> becomes 30 separate queue writes, 30 index updates, and 30 deliveries.
+> The number of queues each message lands in affects broker CPU far more
+> than the exchange type or exchange name length.
+
+Keep these principles in mind as you work through the five scenarios below,
+and read each explanation afterward—even when you get the answer right.
+

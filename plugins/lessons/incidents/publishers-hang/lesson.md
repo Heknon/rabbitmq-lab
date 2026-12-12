@@ -74,15 +74,36 @@ sources:
 **#orders-api, 15:03**: *"checkout requests time out. RabbitMQ's consumers are
 all fine, the queues are draining. Is it our API?"*
 
+Checkout is down for customers, and the API team is about to roll back their
+last deploy because downstream workers look completely healthy. On the
+surface, blaming the API makes sense: if RabbitMQ were broken, wouldn't
+consumers be failing too? In practice, a broker can look half-healthy while
+deliberately refusing new work.
+
+## How to investigate
+
+Rule out the API before anyone rolls back a healthy release. Test these
+questions across the cluster:
+
+- **Are publish calls failing, or are connections being held back?** Open the
+  **Management UI** → **Connections** tab and inspect the state of
+  publishing connections versus consuming connections.
+- **Is the stall limited to one broker node, or cluster-wide?** Use the
+  **Grafana** RabbitMQ dashboard and **Explore** (MetricsQL) to compare
+  publish rates and consumer rates across `rmq1`, `rmq2`, and `rmq3`.
+- **Is something unhealthy on a node that isn't obviously involved?** Check
+  the **Management UI** → **Overview** page for node-level status, resource
+  usage, and active alarms, and check whether any queue recently started
+  backing up.
+
 ## Your job
 
-1. Press **Start incident**. The incident runs for 15 minutes.
-2. Find **when** publishing stopped, **where** the cause is, and **what** is
-   happening.
-3. Prove it with a query.
-
-The management UI's **Connections** page shows each connection's state, and
-the **Overview** page shows each node's alarms.
+1. Press **Start incident**. Watch the pipeline run normally for a few
+   minutes to establish a baseline, then spot when publishing stops. The
+   incident runs for 15 minutes.
+2. Find **when** publishing stopped, **where** the root cause sits, and
+   **why** publishers across the cluster are affected.
+3. Prove your diagnosis with a MetricsQL query in **Explore**.
 
 > [!TIP]
 > When the symptom is in one place and nothing there looks wrong, ask what

@@ -94,15 +94,69 @@ quiz:
       that's confirms and acks.
 ---
 
-Each piece of reliability covers one gap, and the gaps are easy to confuse:
+Reliability in RabbitMQ is not a single switch—it is a chain of four
+independent handoffs. If any single link is missing, messages can still be
+lost or duplicated, no matter how strongly the other links are configured.
 
-| Gap | Covered by |
+```text
+Publisher ──(1)──▶ Broker ──(2)──▶ Disk / Mirrors
+                                        │
+                                       (3)
+                                        ▼
+                                    Consumer ──(4)──▶ DB
+```
+
+## 1. Publisher to broker: confirms
+
+A **publisher confirm** (`basic.ack`) tells the publisher that RabbitMQ has
+taken responsibility for the message—and, for a persistent message routed to a
+durable queue, that it has been written to disk. Confirms say *nothing* about
+consumers: a confirmed message has not necessarily been delivered or processed
+yet. Confirms also do not make messages persistent on their own.
+
+Confirms are equally important when things go wrong. If an unmirrored durable
+queue's home node is stopped, RabbitMQ cannot enqueue new messages for it and
+replies with `basic.nack` (while declaring or consuming that queue fails with
+`NOT_FOUND`). With confirms enabled, the publisher knows to retry; without
+them, the publish silently disappears.
+
+## 2. Inside the broker: durability, persistence, and mirroring
+
+- **Durable queues + persistent messages** protect against a **node restart**.
+  Both are required: a durable queue survives a restart, but if its messages
+  were published as transient (`delivery_mode=1`), the queue comes back empty.
+- **Mirroring** (`ha-mode` on 3.x, or quorum queues) protects against **node
+  unavailability and permanent disk loss**. Persistence brings data back only
+  when the same node returns; mirroring keeps the queue serving traffic while
+  its home node is down because a replica on another node takes over. Neither
+  replaces publisher confirms or consumer acks.
+
+## 3. Broker to consumer: manual acks vs. `auto_ack`
+
+Acking *after* your handler finishes gives **at-least-once** delivery: if the
+consumer crashes mid-flight, RabbitMQ redelivers the unacked message. Turning
+on `auto_ack`—for example, to silence consumer timeouts—flips to
+**at-most-once** delivery. The broker deletes every message the instant it
+hits the wire and ignores prefetch limits, so a crash loses everything
+buffered in the client.
+
+## 4. Consumer to downstream: idempotence
+
+Because a crash or network drop between writing to your database and sending
+`basic.ack` causes RabbitMQ to redeliver, your consumer must be **idempotent**
+or deduplicate on a stable message ID. Do not rely on the `redelivered` flag
+to filter duplicates: a publisher that retries after a lost confirm sends a
+brand-new duplicate with `redelivered=False`.
+
+## Quick reference
+
+| Failure gap | Closed by |
 |---|---|
-| The publisher's message never reached the broker, or wasn't taken | publisher confirms (and retrying on nack or timeout) |
-| The broker restarted with the message in memory | durable queue **and** persistent message |
-| The queue's node is down or gone | mirroring (3.x) or quorum queues |
-| The consumer died before finishing | manual ack after the work |
-| The work happened twice | idempotent or deduplicating consumers |
+| Message never reached broker, or queue rejected it | Publisher confirms + retry on nack/timeout |
+| Broker node restarted with queued messages | Durable queue **and** persistent messages |
+| Queue's home node is down or its disk is lost | Mirroring (3.x) or quorum queues |
+| Consumer crashed before finishing work | Manual ack **after** processing |
+| Work was applied twice after a redelivery | Idempotent handlers / ID deduplication |
 
-No setting covers the next row's gap. These questions are the ones that
-come up in design reviews and post-mortems.
+Keep each boundary separate as you work through the scenarios below—these are
+the exact trade-offs that surface in design reviews and post-mortems.

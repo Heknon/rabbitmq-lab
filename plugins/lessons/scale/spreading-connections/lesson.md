@@ -89,21 +89,72 @@ quiz:
       single connection nowhere: it lands on one node.
 ---
 
-On a RabbitMQ 3.x cluster with classic queues, *where* a client connects
-decides more than which node holds its TCP socket:
+On a RabbitMQ 3.x cluster with classic queues, *which node* a client
+connects to determines far more than who owns its TCP socket—it decides
+where queue leaders live, which node burns CPU, and how much inter-node
+network traffic your cluster generates.
 
-- **Connections** are pinned for life to the node they open on. Nothing
-  moves them, not a load balancer and not RabbitMQ.
-- **Classic queue leaders** are placed by `queue_master_locator` when the
-  queue is declared. The default, `client-local`, puts the leader on the
-  node the declaring connection is on. Other values are `min-masters`
-  (fewest leaders) and `random`. Mirrors follow the policy, but every
-  publish, delivery and ack goes through the leader.
+## Connections are pinned for life
 
-So a node list that every client walks in the same order makes the first
-node host most connections *and* most queues. Its CPU climbs while the
-others idle, and when it is restarted, everything fails over at once.
+An AMQP connection is a stateful TCP stream bound to one broker node for
+its entire lifetime. Neither RabbitMQ nor a TCP load balancer can move an
+already-open connection to another node. Placement happens **only when a
+connection opens**.
 
-What to watch: `rabbitmq_connections` and the number of queue leaders per
-node (`rabbitmqctl list_queues name pid` or the management UI's *Node*
-column), not only message rates. Answer the questions below.
+That single fact creates two classic production traps:
+
+1. **Fixed node lists pile onto node 1.** If every service is configured
+   with `rmq1, rmq2, rmq3` and tries them in order, almost every client
+   lands on `rmq1`. Shuffle the list in each client process, use
+   round-robin DNS, or put a TCP load balancer in front so new connections
+   spread across all nodes.
+2. **Rolling restarts unbalance the cluster.** Imagine 300 connections per
+   node behind a load balancer. When you restart `rmq1`, its clients
+   reconnect to `rmq2` and `rmq3`. When you restart `rmq2`, its clients
+   split across `rmq1` and `rmq3`. Finally, when you restart `rmq3`, all
+   of its clients reconnect to `rmq1` and `rmq2`. When `rmq3` comes back
+   up, it sits at **0 connections** while `rmq1` and `rmq2` hold ~450
+   each—because long-lived connections never move back on their own. Plan
+   a gradual client recycle (or a maximum connection age) after rolling
+   restarts.
+
+## Where classic queue leaders live
+
+When a client declares a classic queue, RabbitMQ chooses its leader node
+using `queue_master_locator`:
+
+- **`client-local` (default):** places the leader on the node hosting the
+  declaring connection. If every service connects to `rmq1` first, or if a
+  single deploy script opens one connection and declares 200 queues, all
+  200 leaders land on one node (even behind a load balancer, because one
+  connection lands on one node).
+- **`min-masters`:** places each new queue leader on the node with the
+  fewest leaders, regardless of which node the declaring client is on.
+  (You can set this cluster-wide or per queue via
+  `x-queue-master-locator`.)
+- **`random`:** picks a node at random.
+
+To spread *existing* classic queue leaders after the fact, run
+`rabbitmq-queues rebalance classic`.
+
+## Every operation goes through the leader
+
+Mirrors provide fault tolerance, **not** read scaling. Every publish,
+delivery, and acknowledgement on a classic queue is processed by its
+leader. If a consumer connects to a different node, RabbitMQ forwards
+every message over the inter-node Erlang link:
+
+```text
+rmq1 (leader) ──inter-node──▶ rmq2 (conn) ──▶ consumer
+   │
+   └── replication ──▶ rmq3 (mirror, never serves reads)
+```
+
+At high throughput, that extra hop doubles internal network traffic and
+adds latency. For hot queues, connecting consumers directly to the queue's
+leader node (visible in the management API's `node` field) eliminates the
+hop.
+
+Watch `rabbitmq_connections` per node alongside leader counts
+(`rabbitmqctl list_queues name pid` or the management UI's *Node* column).
+Test your understanding with the scenarios below.

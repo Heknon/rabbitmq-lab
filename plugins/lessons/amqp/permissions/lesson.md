@@ -64,36 +64,75 @@ hints:
 - "`rabbitmqctl set_permissions -p $VHOST $VHOST.app \"\" \"^orders$\" \"^billing$\"`"
 ---
 
-A **vhost** is a namespace: its own exchanges, queues, bindings, policies and
-permissions. Nothing crosses vhosts. A user can connect to a vhost only if it
-has permissions there, and those permissions are three **regular expressions**,
-matched against resource names:
+A single RabbitMQ cluster often serves many applications, environments, or
+tenants. To keep them from colliding—or reading each other's messages—RabbitMQ
+organises resources into **vhosts** (virtual hosts).
 
-| Permission | Lets the user | Matched against |
+### Vhosts: hard isolation boundaries
+
+A **vhost** is a self-contained namespace with its own exchanges, queues,
+bindings, policies, and permission table. Nothing crosses vhost boundaries:
+an exchange in vhost A can never route to a queue in vhost B.
+
+Creating a user only lets RabbitMQ verify *who* they are (authentication).
+A user cannot even open a connection to a vhost until an administrator
+grants them **permissions** in that vhost (authorization).
+
+### The three permission regexes
+
+Permissions in RabbitMQ are three **regular expressions** per user per
+vhost, matched against the names of exchanges and queues whenever the user
+runs an AMQP operation:
+
+| Permission | Operations allowed | Regex matched against |
 |---|---|---|
-| configure | declare and delete queues and exchanges | the queue or exchange being declared |
-| write | publish to an exchange; bind a queue *to* an exchange | the exchange (and, for bind, the queue) |
-| read | consume from a queue; bind *from* an exchange | the queue (and, for bind, the exchange) |
+| `configure` | declare or delete queues and exchanges | the queue or exchange name |
+| `write` | publish to an exchange; bind a queue *to* an exchange | the exchange name (and the queue name when binding) |
+| `read` | consume or `basic.get` from a queue; bind *from* an exchange | the queue name (and the exchange name when binding) |
 
-The regexes are unanchored unless you anchor them: `orders` also matches
-`orders-archive`. An empty string matches nothing.
+You grant permissions with `rabbitmqctl`:
 
-Applications rarely need configure. If deployment tooling declares the
-topology, the app gets write on the exchanges it publishes to and read on the
-queues it consumes from. A bug, or an attacker with the app's credentials,
-then can't declare a queue that quietly copies every order.
+```sh
+rabbitmqctl set_permissions -p <vhost> <user> "<configure>" "<write>" "<read>"
+```
+
+Two regex rules trip up almost everyone the first time:
+
+1. **Regexes are unanchored by default.** Writing `orders` matches `orders`,
+   `orders-archive`, and `reorders`. To allow *only* an exact name, anchor
+   both ends: `^orders$`.
+2. **An empty string (`""`) matches nothing.** Use `""` to deny a permission
+   completely. (By contrast, `".*"` matches every resource name.)
+
+> [!IMPORTANT]
+> **Least privilege in production:** Runtime applications rarely need
+> `configure` permission. Let your deployment tooling or infrastructure
+> scripts declare exchanges, queues, and bindings; give the application user
+> `configure=""`, `write` only on the exchanges it publishes to, and `read`
+> only on the queues it consumes from. If that app has a bug—or its
+> credentials leak—it cannot declare a hidden queue to siphon off every event
+> in the vhost.
 
 ## Try it
 
-Your vhost already has the topology: `orders` (topic) bound to `billing`, and
-an `audit` fanout exchange. There's a user `$VHOST.app` (password `app`) with
-no permissions at all, so it can't even connect.
+In your vhost (`$VHOST`), the lab has already created the topology:
 
-Give it permissions so that it can publish to `orders` and consume from
-`billing`, and nothing else. **Check** tries each action as that user.
+- topic exchange `orders`, bound to queue `billing`,
+- fanout exchange `audit`,
+- user `$VHOST.app` (password `app`), currently with **no permissions at all**.
+
+Use the console to run `rabbitmqctl set_permissions` so that `$VHOST.app`:
+
+- **cannot** declare any queues or exchanges (`configure` matches nothing),
+- **can** publish to `orders`, and **cannot** publish to `audit`,
+- **can** consume from `billing`.
+
+When you click **Check**, the lab connects as `$VHOST.app` and tests each of
+those four actions against the broker.
 
 > [!NOTE]
-> `set_permissions` takes effect for new channels. In production, rotate
-> credentials and permissions per application, never share `guest` (which
-> can only connect from localhost unless you change `loopback_users`, as this
-> lab does).
+> `set_permissions` takes effect on new channels (existing channels cache
+> permissions). In production, create dedicated credentials per application
+> and never share `guest`—which RabbitMQ restricts to `localhost` by default
+> unless `loopback_users` is relaxed (as this lab does).
+

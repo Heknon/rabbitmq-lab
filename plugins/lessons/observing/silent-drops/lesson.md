@@ -42,26 +42,61 @@ hints:
 - "Answer: `sum by (node) (rate(rabbitmq_global_messages_unroutable_dropped_total[2m]))`"
 ---
 
-Some lost messages leave no trace in the application: the publisher got a
-confirm, no error was raised, no consumer ever saw the message. The usual
-culprit is **routing**: the message matched no binding, so it went nowhere.
+The hardest message-loss bugs to catch are the ones that raise **no errors
+anywhere**. The publisher has publisher confirms enabled, receives a clean
+`basic.ack` for every message, and logs zero exceptions — yet consumers never
+see the messages and every queue stays empty.
 
-What happens to an unroutable message depends on the publisher:
+The usual culprit is **unroutable messages**: a publish arrived at an
+exchange whose bindings didn't match its routing key. Many engineers assume
+publisher confirms protect against this, but a confirm only means the broker
+*accepted responsibility* for the message. If `mandatory=false` (the AMQP
+default) and no binding matches, RabbitMQ's contract is to discard the
+message and still confirm it.
 
-| Publisher sets | Broker does | Counted as |
+```text
+  publish ─▶ exchange ─▶ binding match?
+               ├─ yes ─▶ queue (routed)
+               └─ no  ─▶ alternate exchange?
+                           ├─ yes ─▶ AE (routed)
+                           └─ no  ─▶ mandatory?
+                               ├─ true  ─▶ basic.return
+                               └─ false ─▶ dropped + ack!
+```
+
+What happens to an unroutable message — and which counter records it —
+depends on how the publisher and exchange are configured:
+
+| Configuration | Broker behaviour | Global counter incremented |
 |---|---|---|
-| `mandatory=true` | returns it (`basic.return`) before the confirm | `unroutable_returned` |
-| `mandatory=false` (the default) | drops it, and still confirms | `unroutable_dropped` |
-| an alternate exchange on the exchange | routes it there instead | routed normally |
+| `mandatory=true` | Returns the message (`basic.return`) to the publisher before confirming | `rabbitmq_global_messages_unroutable_returned_total` |
+| `mandatory=false` *(default)* | Silently discards the message and still sends a publisher confirm | `rabbitmq_global_messages_unroutable_dropped_total` |
+| Alternate exchange (`alternate-exchange`) | Routes the message to the fallback exchange instead | `rabbitmq_global_messages_routed_total` |
 
-**This lesson has changed the order publisher**: it now publishes some
-routing keys without `mandatory`. Nothing in the pipeline errors.
+## Locating the drops in MetricsQL
+
+Because `rabbitmq_global_messages_unroutable_dropped_total` is a cumulative
+counter, wrap it in `rate(...[2m])` to measure drops per second over the last
+two minutes.
+
+Instead of collapsing the whole cluster with `sum(...)`, group the result
+with `sum by (node)`. Exchange routing happens inside the **channel process**
+on the specific node the publisher is connected to, so the drop is recorded
+only on that node. Seeing which node has non-zero drops immediately narrows
+down which node's connections and channels to inspect next.
+
+**This lesson has changed the order publisher**: it now publishes a stream of
+messages with routing keys that match no binding, using `mandatory=false`.
+Everything in the pipeline reports green.
 
 ## Try it
 
 Write a query showing, **per node**, how many messages per second are being
-dropped as unroutable. Which node is it, and why that one?
+dropped as unroutable. Look at which node lights up — and think about why
+only that node sees the drops.
 
 > [!TIP]
-> `unroutable_dropped` deserves an alert on every production cluster: it
-> should be zero, and when it isn't, someone's messages are vanishing.
+> `rabbitmq_global_messages_unroutable_dropped_total` belongs in every
+> production alert suite. On a healthy cluster its rate should be zero; the
+> moment it rises above zero, a misconfigured routing key or missing binding
+> is silently eating data.

@@ -60,39 +60,77 @@ hints:
 - "`except HTTPError as e: if e.code == 422 or attempts >= 3: park else: retry`."
 ---
 
-The previous lesson capped retries but retried at once. A downstream that
-returned 503 because it's overloaded or restarting needs a **pause**, and a
-consumer that sleeps holds its prefetch hostage. RabbitMQ has no "deliver
-later" (outside the delayed-message plugin), but a TTL and a dead-letter
-exchange make one:
+In the previous lesson, failed messages were republished straight back to the
+main queue and retried milliseconds later. That fails badly against transient
+outages: if a downstream API returns HTTP 503 because it is restarting or
+overloaded, immediate retries hammer it harder and burn through all your
+attempts before it has a chance to recover. Calling `time.sleep()` inside the
+consumer is just as bad—it blocks the worker from processing healthy jobs,
+holds its prefetch buffer hostage, and risks tripping the consumer timeout.
+
+RabbitMQ has no built-in "deliver this message in 1 second" feature (outside
+the delayed-message plugin), so you compose one from two primitives you
+already know: a **TTL queue with no consumers** and a **dead-letter exchange**.
 
 ```text
-work ──fail──▶ publish to work.retry (TTL 1 s, no consumers)
-  ▲                         │ expires
-  └── dead-lettered via "" with routing key "work" ◀──┘
+work ──▶ Consumer ──503 & attempts < 3──▶ work.retry
+ ▲          │                              (TTL 1 s,
+ │     422 or max                         no consumers)
+ │          ▼                                  │
+ │     work.parked                          expires
+ │                                             │
+ └── DLX "" + routing_key "work" ◀─────────────┘
 ```
 
-`work.retry` has no consumers. Messages sit there until their TTL expires,
-then the broker dead-letters them through the **default exchange** (`""`)
-with routing key `work`, which puts them back on `work`. Each trip adds to
-the message's **`x-death`** header (`{queue: "work.retry", reason:
-"expired", count: N}`), so the consumer knows how many attempts it has had.
+Here is how the loop works:
 
-Two rules keep this safe:
+1. Declare a queue `work.retry` with `x-message-ttl: 1000`,
+   `x-dead-letter-exchange: ""` (the default exchange), and
+   `x-dead-letter-routing-key: "work"`. Never attach a consumer to it.
+2. When a transient failure occurs, publish the message to `work.retry` and
+   ack the original delivery from `work`.
+3. The message sits untouched in `work.retry` for 1 second, expires, and is
+   dead-lettered back onto `work` via the default exchange.
 
-- **Cap the attempts** and park the rest, or a permanent failure circulates
-  forever, just more slowly.
-- Give the retry queue **one fixed TTL** (or one queue per delay: `retry.1s`,
-  `retry.10s`). With per-message `expiration` in one queue, a short delay
-  queued behind a long one waits for the long one, because a classic queue
-  only expires messages at its head.
+## Counting attempts with `x-death`
+
+Every time a message expires from `work.retry`, RabbitMQ records the trip in
+the message's `x-death` header—a list of dictionaries inside `props.headers`.
+Each entry looks roughly like:
+
+```python
+{"queue": "work.retry", "reason": "expired", "count": 2, ...}
+```
+
+To find the current attempt number, scan `(props.headers or {}).get("x-death", [])`
+for the entry where `entry.get("queue") == "work.retry"` and add 1 to its
+`count` (if no entry exists yet, this is attempt 1). Be sure to pass the
+incoming `props` to `basic_publish` when sending to `work.retry` so the
+existing `x-death` header is preserved across trips.
+
+## Two rules that keep delayed retries safe
+
+- **Classify errors and cap attempts.** Permanent failures (like HTTP 422)
+  will never succeed—park them right away or after the cap, otherwise they
+  circulate forever.
+- **Use one fixed TTL per retry queue.** Because classic queues only check
+  expiry at the head of the queue, mixing different per-message `expiration`
+  values in a single retry queue causes short delays to get stuck behind long
+  ones. For exponential backoff in production, declare separate queues per
+  tier (`work.retry.1s`, `work.retry.10s`, `work.retry.60s`).
 
 ## Try it
 
-The lab publishes 10 jobs to `work`. The downstream fails each job's first
-two attempts with **503** (transient) and rejects `job-4` with **422**
-(permanent). The starter requeues every failure immediately.
+The lab publishes 10 jobs to `work`. The downstream ledger fails each job's
+first two attempts with **HTTP 503** (transient) and succeeds on the third—
+except `job-4`, which always fails with **HTTP 422** (permanent). The starter
+currently nacks every failure with `requeue=True`.
 
-Declare `work.retry` and change the consumer: retry 503s through it with a
-**1 s** delay, at most **3 attempts** per job, and park 422s and jobs out of
-attempts in `work.parked`.
+1. Declare `work.retry` with a 1-second TTL dead-lettering back to `work`
+   through the default exchange (`""`).
+2. Update the consumer to retry 503s via `work.retry` up to **3 attempts**
+   total, park 422s and exhausted jobs in `work.parked`, and ack every
+   original delivery.
+3. **Run** verifies that all 9 healthy jobs were applied once with at least a
+   ~1 s gap between attempts, `job-4` is parked in `work.parked`, and both
+   `work` and `work.retry` are drained.

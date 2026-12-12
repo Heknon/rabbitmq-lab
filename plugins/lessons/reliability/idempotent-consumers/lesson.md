@@ -52,33 +52,68 @@ hints:
 - "Order matters: check, apply, record, ack. If you record before applying, a crash in between loses the invoice."
 ---
 
-A consumer acks after it finishes. If the connection drops after the work is
-done but before the broker has the ack, the broker can't tell the difference
-from "not done yet", so it **redelivers**, with `redelivered=True`. The same
-happens when a consumer crashes, when a channel is closed for a timeout, and
-when a mirrored queue fails over. RabbitMQ gives you **at-least-once**
-delivery. Exactly-once is something the consumer builds:
+Manual acknowledgements prevent message loss because your consumer only acks
+*after* finishing the work. That creates an unavoidable window: what if the
+network drops, the process crashes, or the broker closes the channel *after*
+your consumer sent the invoice or charged the card, but *before* the
+`basic.ack` reaches RabbitMQ? From the broker's perspective, "finished, ack
+lost in flight" is indistinguishable from "crashed before starting"—so it
+**redelivers** the message.
 
-- **Idempotent work**: setting a status to `paid` twice is harmless.
-- **Deduplication**: remember which message ids you've applied, in the same
-  store as the side effect if you can (a unique key in the database), and
-  skip ones you've seen.
+This is **at-least-once** delivery, and it is the strongest guarantee RabbitMQ
+(or any message broker) can provide on its own. Effectively-once processing is
+something your consumer builds on top, in one of two ways:
 
-`redelivered=True` is a hint, not a guarantee: a message you never saw can
-carry it (another consumer died holding it), and a duplicate can arrive
-without it (the publisher retried after a lost confirm). Deduplicate on the
-id, always.
+- **Naturally idempotent operations**: repeating the work produces the same
+  result (for example, `UPDATE orders SET status = 'paid'`).
+- **Deduplication by ID**: record each message's unique ID (such as
+  `message_id` or a domain key like `invoice["id"]`) in a durable store—
+  ideally in the same database transaction as the side effect—and skip any
+  message whose ID you have already recorded.
 
-Batching acks (`multiple=True` every N messages) is a common throughput
-trick, and it widens the window: up to N messages are done but unacked at
-any moment.
+```text
+Message (id) ─▶ Seen in KV? ─yes─▶ skip & ack
+                     │
+                    no
+                     ▼
+                apply(msg) ─▶ PUT /kv/id ─▶ basic_ack
+```
+
+## Subtle traps to avoid
+
+- **Do not trust `method.redelivered` to detect duplicates.** A message can
+  arrive with `redelivered=True` even though no consumer ever processed it
+  (the previous consumer crashed mid-flight). Conversely, a true duplicate can
+  arrive with `redelivered=False` if a publisher retried after a lost confirm.
+  Always deduplicate on the message's ID.
+- **Order matters: check → apply → record → ack.** If you record the ID
+  *before* applying and crash in between, the redelivered message will be
+  skipped and the invoice will be silently lost.
+- **Batched acks widen the duplicate window.** Acking every `N` messages with
+  `multiple=True` boosts throughput, but leaves up to `N` already-applied
+  messages unacked at any moment. A single connection drop redelivers the
+  entire unacked batch.
+
+> [!IMPORTANT]
+> RabbitMQ never invents a deduplication key for you. The publisher must stamp
+> a stable `message_id` (or domain ID in the payload) on every message so
+> retries carry the exact same identifier.
 
 ## Try it
 
-`invoices` holds 80 invoices. The starter applies each one to the ledger
-(100 ms each), acks in batches of 10, and reconnects when its connection
-drops. Every 3 s the lab closes the connection, and the unacked invoices are
-delivered again and invoiced twice.
+`invoices` starts with 80 invoices. The starter applies each one to the ledger
+(100 ms latency), batches acks every 10 messages, and reconnects whenever the
+connection drops. Every 3 seconds, the lab closes your connection—causing the
+unacked invoices to be redelivered and billed twice.
 
-Make the consumer idempotent with the lab's key-value store at
-`$LEDGER_URL/kv/<key>`, which stands in for your database.
+Use the lab's key-value store at `$LEDGER_URL/kv/<key>` (standing in for your
+database) to make the consumer idempotent:
+
+1. Before calling `apply(invoice)`, send a `GET` request to
+   `$LEDGER_URL/kv/<invoice["id"]>`. HTTP 200 means it was already applied
+   (skip `apply`); HTTP 404 means it is new.
+2. After `apply(invoice)` succeeds, send a `PUT` request (with any body) to
+   `$LEDGER_URL/kv/<invoice["id"]>` to record it.
+3. Keep the starter's reconnect loop and batch acking intact. **Run** verifies
+   that you survived the connection drops and applied all 80 invoices exactly
+   once.

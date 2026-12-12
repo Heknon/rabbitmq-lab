@@ -64,24 +64,65 @@ sources:
 - "course/evidence/node_failure.mirror.out"
 ---
 
-Mirroring isn't free. With a mirror, the leader sends every publish (and
-every ack) to the mirror's node, and a publisher **confirm** waits until
-every mirror has the message. More mirrors, more traffic, slower confirms.
+High availability is not free. On an unmirrored queue, a persistent publish
+with publisher confirms only needs the leader to enqueue and write the message
+before sending `basic.ack` back to the publisher.
 
-When you press **Start experiment**, the lab runs PerfTest against one queue
-`perf.cost` on rmq1 (persistent 1 KB messages, confirms with up to 200
-outstanding) for the whole run, and changes only its policy:
+With mirroring enabled, every publish—and every consumer ack—must travel
+through the **GM replication group**. Crucially, the leader does **not** send a
+publisher confirm until **every** mirror has received and persisted the
+message:
 
-| Time | Mirroring |
-|---|---|
-| 0 to 60 s | none |
-| 60 to 120 s | `ha-mode: exactly`, `ha-params: 2` |
-| 120 to 180 s | `ha-mode: all` (2 mirrors) |
+```text
+  Publisher --publish--> [ Leader (rmq1) ]
+                               |   ^
+                   replicate   |   |  mirror ack
+                               v   |
+                         [ Mirror (rmq2) ]
+                               |   ^
+                 (if all)      v   |  waits for SLOWEST
+                         [ Mirror (rmq3) ]
+  Publisher <--confirm-- [ Leader (rmq1) ]
+```
 
-The chart plots the cluster's confirmed messages per second. The first two
-questions are graded against this run's numbers.
+Each extra mirror adds four costs:
+
+- **Extra network hops and bandwidth** across the internal cluster link for
+  every publish and every consumer ack.
+- **Extra disk writes** on each mirror node for persistent messages.
+- **Higher confirm latency**, because the confirm waits for the **slowest**
+  replica in the group.
+- **Zero extra read capacity:** consumers still read exclusively from the
+  leader, so adding mirrors never scales throughput.
+
+### Why `exactly 2` usually beats `all` on a 3-node cluster
+
+On a 3-node cluster, both `ha-mode: exactly` (`ha-params: 2`) and `ha-mode: all`
+survive the loss of any single node. The third copy in `all` only helps if
+**two nodes fail at the same time**—yet on a 3-node cluster configured with
+`pause_minority` partition handling, losing two nodes leaves the last surviving
+node in a minority, so it pauses itself anyway. In practice, `all` pays a
+permanent throughput and latency tax for durability you rarely get to use.
+
+## Run the experiment
+
+Press **Start experiment** to run PerfTest continuously against a single queue
+`perf.cost` on **`rmq1`** (2 publishers, 2 consumers, persistent 1 KB
+messages, publisher confirms with up to 200 in flight) while the lab changes
+only its mirroring policy:
+
+| Phase | Time | Mirroring policy |
+|---|---|---|
+| 1 (Baseline) | 0–60 s | None (leader only) |
+| 2 | 60–120 s | `ha-mode: exactly`, `ha-params: 2` (1 mirror) |
+| 3 | 120–180 s | `ha-mode: all` (2 mirrors) |
+
+Watch the chart (`confirmed messages/s`) and compare the three plateaus. The
+first two quiz questions are graded directly against the ratios your run
+measures.
 
 > [!NOTE]
-> Persistent messages also mean disk writes on every node holding a copy,
-> and this lab's nodes share one disk. On VMs with their own disks the
-> network is usually the larger cost.
+> Persistent messages trigger disk writes on every node holding a copy, and in
+> this lab all three nodes share one host disk. On production VMs with
+> dedicated disks, inter-node network latency and bandwidth are usually the
+> dominant cost.

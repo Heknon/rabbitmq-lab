@@ -37,39 +37,67 @@ hints:
 - Close the connection once, after the loop.
 ---
 
-Opening a connection is the most expensive thing a client does. A TCP
-handshake, the AMQP handshake (protocol header, `connection.start`,
-`start-ok`, `tune`, `open`), authentication against the user database, a
-new Erlang process on the node and a `connection.created` event, then a
-channel on top. Closing it costs another round of the same. Publishing a
-message on an open channel is one frame and no round trip.
+Opening an AMQP connection is by far the most expensive operation a client
+performs. Publishing a message on an already-open channel is a single
+asynchronous frame with zero round trips; opening and closing a connection
+around that publish turns one frame into a multi-step protocol
+conversation.
 
-Code that opens a connection per message usually started life as a script
-that sent one message, or a web handler that "connects, sends, closes". It
-works in testing. In production at 50,000 msg/s it would mean 50,000
-handshakes a second, and the node's CPU goes to accepting connections
-rather than moving messages. Long before that, at a few hundred a second,
-you see it as:
+## What one connection actually costs
 
-- `rabbitmq_connections_opened_total` and `rabbitmq_connections_closed_total`
-  climbing together, with the number of open connections flat;
-- high CPU on one node (whichever the client lists first) while message
-  rates look normal;
-- in the management UI, connections from the same client appearing and
-  vanishing faster than the page refreshes.
+Every time a client connects, publishes one message, and disconnects, the
+wire and the broker pay for all of this:
+
+```text
+Per-message connection (many RTTs + Erlang process churn):
+  TCP SYN/ACK ─▶ AMQP header ─▶ start/auth ─▶ tune ─▶ open
+  ─▶ channel.open ─▶ basic.publish ─▶ close ─▶ TCP FIN
+
+Reused connection (0 RTTs per message):
+  [open once] ─▶ publish, publish, publish, publish...
+```
+
+On the broker, each new connection runs authentication against the user
+database, allocates TCP buffers, spawns multiple Erlang processes (reader,
+writer, channel, heartbeat timers), and emits `connection.created` and
+`connection.closed` events. Closing it repeats another handshake round
+trip.
+
+## Why it slips into production
+
+Connection-per-message code almost always starts innocently—as a one-off
+script or a web request handler written to "connect, publish, close." It
+passes unit tests and looks fine at 5 requests a second. At a few hundred
+messages a second, broker CPU spikes on authentication and socket setup;
+at 50,000 msg/s, the node spends its entire CPU budget accepting
+connections instead of routing messages.
+
+In production, connection churn leaves three unmistakable fingerprints:
+
+- `rabbitmq_connections_opened_total` and
+  `rabbitmq_connections_closed_total` climb rapidly in lockstep while
+  current `rabbitmq_connections` stays flat.
+- High CPU on a single node (usually the first node in the client's
+  address list) even when message throughput looks modest.
+- Connections from the same client appearing and vanishing in the
+  management UI faster than the page refreshes.
 
 ## Try it
 
-`publish_event` is called 2,000 times. Each call opens a connection, a
-channel, publishes one event and closes the connection. Run it: it is
-stopped after 8 seconds, far short of 2,000.
+In the starter code, `publish_event` is called 2,000 times. Each call
+opens a fresh `BlockingConnection` and channel, publishes a single event,
+and closes the connection. Run it first and watch it hit the 8-second
+timeout long before reaching 2,000.
 
-Make the program open **one** connection and publish every event through
-it. The checks count the `connection.created` events the broker emitted
-for your vhost, and the messages it received.
+Refactor the script so it opens **one** connection and **one** channel
+before the loop, reuses them for all 2,000 calls to `publish_event`, and
+closes the connection once at the end. The checks verify both the message
+count and that at most two `connection.created` events occurred on your
+vhost.
 
 > [!NOTE]
-> A connection per *process* (or per thread, since pika connections are not
-> thread-safe) is the norm. Long-lived connections need heartbeats and a
-> reconnect path, which the reliability track covers. Connection pools in
-> web frameworks exist to keep the handshake out of the request path.
+> One long-lived connection per process (or per thread, since pika's
+> `BlockingConnection` is not thread-safe) is the standard pattern.
+> Long-lived connections need heartbeats and reconnect handling, covered
+> in the reliability track; connection pools in web frameworks exist
+> specifically to keep handshakes out of the request path.

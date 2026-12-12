@@ -50,37 +50,72 @@ hints:
 - "Start a `threading.Thread` for `render`. The channel isn't thread-safe, so the worker can't ack itself: it calls `connection.add_callback_threadsafe(functools.partial(ack, tag))`, and the main thread keeps calling `connection.process_data_events(time_limit=1)`."
 ---
 
-A **heartbeat** is a tiny frame each side sends when the connection is
-otherwise quiet. If RabbitMQ hears nothing from a client for about two
-heartbeat intervals, it decides the peer is dead and closes the
-connection. That's how it finds a consumer whose VM froze or whose
-network went away, and gives that consumer's unacked messages to someone
-else.
+When a consumer VM freezes or loses its network silently, TCP does not tell
+RabbitMQ right away — Linux's default TCP keepalive can take **hours** to
+notice a dead socket. During all that time, any unacknowledged messages
+prefetched by that ghost consumer stay stuck, invisible to healthy workers.
 
-The catch: someone has to **send** those frames. In pika's
-`BlockingConnection`, that happens only while your code is inside the
-library's I/O loop. A message callback runs on that same thread. If it
-takes longer than the timeout, no heartbeats go out, and the broker drops
-a perfectly healthy consumer:
+AMQP **heartbeats** solve this at the protocol layer. Client and broker
+negotiate a heartbeat timeout (for example, `3` seconds) and exchange tiny
+heartbeat frames whenever the connection is otherwise idle. If RabbitMQ
+hears *nothing* from a client for roughly **two heartbeat intervals**, it
+declares the peer dead, closes the socket, and requeues every unacked
+message for another consumer.
 
+### Why a healthy consumer gets killed
+
+The catch is that **your client code has to run the I/O loop** to send those
+heartbeat frames. In Python's `pika.BlockingConnection`, message callbacks
+run on the exact same thread as socket I/O. If your callback blocks for 8
+seconds while the heartbeat timeout is 3 seconds, no heartbeats go out and
+RabbitMQ kills a perfectly healthy worker:
+
+```text
+  [error] closing AMQP connection (10.0.0.7:51234 -> 10.0.0.2:5672):
+  [error] missed heartbeats from client, timeout: 3s
 ```
-[error] <0.1234.0> closing AMQP connection <0.1234.0> (10.0.0.7:51234 -> 10.0.0.2:5672):
-[error] <0.1234.0> missed heartbeats from client, timeout: 3s
+
+When `basic_ack` finally runs, it fails with `StreamLostError`, the message
+is redelivered to another consumer, and the work runs **twice**.
+
+```text
+  Broken (single thread):
+  Main:   [recv]──[render 8s: NO I/O!]──► X broker drops conn
+
+  Fixed (worker thread + I/O loop):
+  Main:   [recv]──[process_data_events: ♥ ♥]──[ack]──►
+             │                                  ▲
+  Worker:    └──────[render 8s]──add_callback_threadsafe()
 ```
 
-Then the message is redelivered and processed **again**. On a busy
-cluster it shows up as connection churn and duplicate side effects,
-usually after somebody "fixes" it by setting `heartbeat=0`.
+### Choosing the right fix
 
-| Fix | Effect |
+| Approach | Outcome |
 |---|---|
-| Raise or disable the heartbeat | Hides it. A dead consumer then holds its prefetched messages until TCP notices, which can take many minutes. |
-| Do the work on another thread, keep the I/O loop running | Heartbeats keep flowing. The ack goes back through the connection's thread. |
-| Use an async client (asyncio, Java, .NET) | The library runs I/O on its own thread; you still must not block it. |
+| Disable (`heartbeat=0`) or raise timeout to minutes | Hides the bug. A genuinely dead consumer now holds prefetched messages hostage for minutes or hours. |
+| Offload slow work to a worker thread, keep I/O loop running | Heartbeats flow on time; dead peers are still detected within seconds. |
+| Use an async client (`asyncio`, Java, .NET) | Library runs I/O separately, though you still must not block its event loop. |
+
+There is one crucial rule when offloading work in pika: **channels are not
+thread-safe**. The worker thread must *not* call `channel.basic_ack()`
+directly. Instead, it schedules the ack back onto the connection's thread
+with `connection.add_callback_threadsafe(functools.partial(ack, tag))`,
+while the main thread stays in a `connection.process_data_events(time_limit=1)`
+loop so heartbeats and scheduled callbacks are processed continuously.
 
 ## Your task
 
-`renders` holds 5 jobs that take 8 seconds each. The starter consumes
-them with a 3 s heartbeat and loses its connection on the first one.
-Keep the heartbeat; make the consumer render every job exactly once, on
-one connection.
+The `renders` queue holds **5 jobs**, each taking **8 seconds** in `render()`.
+The starter code connects with `params.heartbeat = 3` and loses its
+connection during the very first job.
+
+Modify `starter.py` so that:
+
+1. You **keep** `params.heartbeat = 3` (must stay ≤ 5 s) and do not modify
+   `render()`.
+2. Each job runs on a background `threading.Thread` while the main thread
+   keeps servicing heartbeats via `connection.process_data_events(time_limit=1)`.
+3. The ack runs on the main thread via `connection.add_callback_threadsafe(...)`.
+4. All 5 jobs are rendered **exactly once**, on **one connection**, and the
+   program exits cleanly when `renders` is empty.
+

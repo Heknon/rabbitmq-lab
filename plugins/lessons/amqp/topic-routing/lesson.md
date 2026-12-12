@@ -63,35 +63,83 @@ hints:
 - "For billing at any depth: `*.billing.#`."
 ---
 
-A **topic** exchange routes on patterns. Routing keys are words separated by
-dots, usually from general to specific: `<region>.<service>.<level>`. In a
-binding key:
+Direct exchanges require an exact match on the entire routing key. That gets
+tedious fast when events carry several dimensions—say region, service, and
+severity level. With 3 regions, 5 services, and 4 levels, a team that wants
+"all errors everywhere" would have to maintain 15 separate direct bindings
+and update them every time a new service or region launches.
 
-| Pattern | Matches | Doesn't match |
+### Pattern matching with `*` and `#`
+
+A **topic** exchange solves this by treating routing keys as dot-separated
+words, conventionally ordered from general to specific:
+`<region>.<service>.<level>` (for example, `eu.billing.error`).
+
+Bindings on a topic exchange can use two wildcards:
+
+- `*` (star) matches **exactly one word**—never zero, never two.
+- `#` (hash) matches **zero or more words**, across any number of dots.
+
+| Binding pattern | Matches | Does not match |
 |---|---|---|
-| `eu.*.error` | `eu.billing.error` | `eu.billing.db.error` |
+| `eu.*.error` | `eu.billing.error` | `eu.error`, `eu.billing.db.error` |
 | `eu.#` | `eu`, `eu.billing`, `eu.billing.db.error` | `us.billing` |
-| `*.billing.#` | `eu.billing`, `us.billing.error` | `billing.error` |
+| `*.billing.#` | `eu.billing`, `us.billing.error`, `eu.billing.debug.trace` | `billing.error` |
+| `#` | every routing key (acts like fanout) | nothing |
 
-`*` is exactly one word. `#` is zero or more words. Getting them wrong
-doesn't raise an error: the message just doesn't arrive.
+Look at how one published message fans out across independent teams:
 
-Topic exchanges are the usual choice for events: publishers describe what
-happened in the key, and each consumer team binds the patterns it cares
-about. They cost a little more CPU per message than direct exchanges, which
-matters only at very high rates with many bindings.
+```text
+  key: "eu.billing.error"
+             |
+             v
+     [ logs (topic) ]
+       |-- "eu.#"        --> [ eu-all ]
+       |-- "*.*.error"   --> [ errors ]
+       +-- "*.billing.#" --> [ billing ]
+```
+
+A single event lands in all three queues—and if a fourth team later wants
+`us.shipping.*`, they add one binding without touching the publisher.
+
+### Designing topic keys in production
+
+Topic exchanges are the workhorse for event-driven architectures. Because
+publishers describe *what happened* in the key and consumers choose their
+own slice, new consumers can subscribe at any time.
+
+> [!WARNING]
+> A wrong wildcard pattern never raises an error. If you bind `*.error`
+> expecting to catch `eu.billing.error`, RabbitMQ happily creates the
+> binding—and silently routes zero three-word keys to your queue. Always
+> check word counts carefully, especially when some events have deeper keys
+> like `eu.billing.debug.trace`.
+
+Compared to direct exchanges, topic routing traverses a trie instead of a
+hash table, so it uses slightly more CPU per message. In practice that
+difference only shows up at very high message rates with thousands of
+distinct bindings.
 
 ## Try it
 
-The lab has declared a topic exchange `logs` and three queues. The starter
-publishes twelve events. Bind the queues so that:
+The lab has already declared the topic exchange `logs` and three queues:
+`eu-all`, `errors`, and `billing`. The starter binds all three with broken
+patterns and then publishes twelve events—including the four-word key
+`eu.billing.debug.trace`.
 
-- `eu-all` gets every event from region `eu`;
-- `errors` gets every event whose level is `error`, from any region and service;
-- `billing` gets every event from the billing service, including the
-  four-word `eu.billing.debug.trace`.
+Fix the three `queue_bind` calls so that:
+
+- `eu-all` receives every event from region `eu`, regardless of depth;
+- `errors` receives every three-word `<region>.<service>.error` event;
+- `billing` receives every event from the `billing` service, including
+  `eu.billing.debug.trace`.
+
+Hit **Run** and check that each queue gets the exact set of events it asked
+for.
 
 > [!NOTE]
 > Bindings are idempotent: binding the same queue with the same key twice
-> leaves one binding. Removing a wrong binding needs `queue_unbind`; a fresh
-> run starts with a fresh vhost, so here you don't need it.
+> creates one binding. In a long-lived broker, removing a mistaken binding
+> requires `queue_unbind`; here each run starts in a fresh vhost, so you can
+> just edit and re-run.
+

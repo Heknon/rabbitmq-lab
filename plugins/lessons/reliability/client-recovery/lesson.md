@@ -60,34 +60,68 @@ hints:
 - "Stop when you've been connected and idle for a few seconds, not when the connection drops."
 ---
 
-Connections to RabbitMQ drop: a node restarts for patching, a load balancer
-recycles idle sockets, a VM migrates, a network blip outlasts the heartbeat.
-Not every client library recovers by itself, and **pika does not**: when the
-connection closes, the next call raises and your consumer is gone. Messages
-it hadn't acked go back to the queue, which is safe, but nothing consumes
-them until someone restarts the process.
+Long-lived connections to RabbitMQ do not stay up forever. A broker node
+restarts for patching, a cloud load balancer drops an idle TCP socket, a VM
+migrates, or a brief network partition outlasts the heartbeat interval. Some
+client libraries (such as Java's `amqp-client`) automatically reconnect in the
+background; **Pika does not**. The instant a connection closes, the next call
+raises `AMQPConnectionError` or `AMQPChannelError` and your consumer exits.
+Any unacked messages safely return to the queue, but nothing processes them
+until an external supervisor restarts the process.
 
-A recovering consumer needs four things:
+## Four pieces of a self-healing consumer
 
-1. **A loop** around connect, declare and consume that catches connection
-   and channel errors, backs off briefly, and starts again.
-2. **Every node** in its address list, so it doesn't wait for one node to
-   come back.
-3. **Redeclaring** what it depends on (queues, bindings, `basic_qos`) after
-   each reconnect. Exclusive and auto-delete queues are gone; channel
-   settings always are.
-4. **Heartbeats**, so a dead peer is noticed in seconds rather than when TCP
-   finally gives up. pika's default accepts the server's 60 s; a timeout of
-   two missed heartbeats closes the connection.
+To survive connection drops without losing work or exiting prematurely, build
+recovery directly into your consumer:
 
-Everything that was in flight when the connection dropped is redelivered,
-so recovery and idempotence go together.
+```text
+┌────────────── AMQPError + backoff ──────────────┐
+▼                                                 │
+Connect (AMQP_NODES) ─▶ Declare & QoS ─▶ Consume ─┘
+                                           │
+                                idle while connected
+                                           ▼
+                                      Exit cleanly
+```
+
+1. **Wrap the full lifecycle in a reconnect loop.** Put connecting, declaring,
+   setting QoS, and consuming inside one function. Call it in a `while True`
+   loop that catches `pika.exceptions.AMQPConnectionError` and
+   `pika.exceptions.AMQPChannelError`, backs off briefly (e.g. 0.5 s), and
+   reconnects. Exit the loop only when the queue has been idle *while
+   connected*—not when a disconnect interrupts it.
+2. **Give Pika every cluster node.** Pass a list of `pika.ConnectionParameters`
+   objects to `pika.BlockingConnection(nodes)` rather than a single URL. If
+   one node is down or restarting, Pika cycles through the list until it finds
+   a healthy broker.
+3. **Redeclare topology and channel settings on every reconnect.** Channels
+   are ephemeral: `basic_qos`, consumer subscriptions, and any exclusive or
+   auto-delete queues vanish when the connection dies. Redeclaring durable
+   queues is idempotent, so run it fresh on every connection.
+4. **Use heartbeats to detect dead peers quickly.** Without heartbeats, a
+   silently severed TCP socket can hang for minutes waiting on OS timeouts.
+   AMQP heartbeats close a dead connection after two missed intervals (the
+   server default is 60 s; you can request a shorter value such as
+   `heartbeat=10` in `ConnectionParameters`).
+
+> [!NOTE]
+> Whenever a connection drops, every unacked message that was in flight is
+> redelivered to the reconnected consumer. In production, connection recovery
+> and idempotent processing always go together.
 
 ## Try it
 
-`tasks` gets 40 tasks right away and 20 more at 8 s. The lab drops every
-connection in your vhost at 3, 6 and 10 s. The starter consumes until
-`tasks` has been quiet for a while, but dies at the first drop.
+The lab publishes 40 tasks to `tasks` right away and 20 more at 8 seconds,
+while forcibly closing every connection in your vhost at 3, 6, and 10 seconds.
+The starter connects once using `AMQP_URL` and crashes on the first drop.
 
-Make it recover: reconnect (trying every node), redeclare, and keep
-consuming. It should stop by itself once everything is processed.
+Refactor the starter into a recovering consumer:
+
+1. Build a list of `pika.ConnectionParameters` from the comma-separated
+   `host:port` entries in `AMQP_NODES` (using `AMQP_USER`, `AMQP_PASSWORD`,
+   and `RUN_VHOST`, plus a short `heartbeat`).
+2. Inside a reconnect loop, connect, redeclare `tasks`, set `basic_qos`, and
+   consume until `tasks` has been quiet for 6 seconds while connected.
+3. Catch `AMQPConnectionError` and `AMQPChannelError`, pause briefly, and
+   reconnect. **Run** verifies that your consumer reconnected, processed all
+   60 tasks, drained `tasks`, and exited cleanly.

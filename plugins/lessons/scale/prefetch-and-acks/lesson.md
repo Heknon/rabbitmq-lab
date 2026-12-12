@@ -51,48 +51,81 @@ hints:
 - Remember the final partial batch before you close the channel.
 ---
 
-Two settings decide how fast a consumer *can* go, before its own work
-counts:
+Even when a consumer's own processing takes zero time, two AMQP protocol
+settings decide how fast it can drain a queue: **prefetch** and **how
+often it acknowledges**.
 
-- **Prefetch** (`basic.qos prefetch_count`) caps how many messages the
-  broker has delivered to the consumer and not yet seen acked. With
-  prefetch 1, the broker sends a message and waits a full round trip for
-  the ack before sending the next. The consumer and the broker take turns
-  being idle.
-- **Acks** are frames too. Acking each message doubles the frames on the
-  wire. `basic.ack` with `multiple=true` acknowledges every delivery up to
-  that tag in one frame.
+## Two levers: prefetch and batched acks
 
-The rule of thumb: prefetch ≈ the consumer's rate × the round trip, with
-room to spare. A consumer doing 2,000 msg/s across 2 ms of network needs
-at least 4 in flight; 100 to 300 is a common production range. Too high
-has its own cost: a consumer that holds 10,000 unacked messages hoards
-them from the other consumers, keeps them in the broker's memory, and on a
-crash sends them all back to be redelivered at once. Prefetch 0 means *no
-limit*.
+**Prefetch** (`basic.qos prefetch_count`) is the consumer's receive
+window—the maximum number of delivered, unacknowledged messages the broker
+will keep in flight on that channel. With `prefetch_count=1`, the broker
+sends one message and stops until the ack travels all the way back. The
+consumer and the broker take turns sitting idle for every single message.
 
-What to watch on the cluster:
+**Acknowledgements** are AMQP frames too. Sending one `basic.ack` per
+message doubles the frame count on the wire and forces the broker's
+channel and queue processes to handle an ack for every delivery. Setting
+`multiple=True` lets a single `basic.ack(delivery_tag, multiple=True)`
+acknowledge every unacked message up to that tag in one frame.
 
-- `rabbitmq_queue_consumer_capacity` (consumer utilisation in the
-  management UI): the fraction of time the queue could deliver to a
-  consumer immediately. Well below 1 with a backlog means the consumers'
-  prefetch is full; they, not the broker, are the bottleneck.
-- `rabbitmq_channel_messages_acked_total` versus delivered: acks lagging
-  deliveries for long means slow processing or a large prefetch.
-- Unacked per queue (`messages_unacknowledged`) close to prefetch ×
-  consumers is expected; far above it means prefetch 0 somewhere.
+```text
+prefetch=1, ack each:
+  [broker] ─msg 1─▶ [consumer] ─ack 1─▶ [broker] (idle)
+
+prefetch=250, batch ack (multiple=True):
+  [broker] ─msg 1..250─▶ [consumer]
+                         [consumer] ─ack 100 (multi)─▶
+```
+
+## Choosing a prefetch value
+
+By the same pipeline math as publisher confirms, your prefetch should
+cover `consumer rate × RTT` with headroom to spare. A consumer processing
+2,000 msg/s over a 2 ms network needs at least 4 messages in flight just
+to hide the wire; **100 to 300** is a common production sweet spot.
+
+Both extremes hurt:
+
+- **Too low** starves the consumer while it waits for the next delivery.
+- **Too high** (or `prefetch_count=0`, which means *unlimited*) lets one
+  fast consumer hoard thousands of messages in RAM, starving peer
+  consumers and triggering a massive redelivery storm if it crashes.
+
+> [!WARNING]
+> Batching acks with `multiple=True` requires flushing the **final partial
+> batch** when you stop consuming. If you ack every 100th message and
+> close the channel at message 9,050 without acking the last 50, the
+> broker immediately requeues them as redeliveries.
+
+## What to watch on the broker
+
+- `rabbitmq_queue_consumer_capacity` (*Consumer utilisation* in the
+  management UI): the fraction of time the queue could push to a consumer
+  immediately. Well below `1.0` while a backlog exists means consumers'
+  prefetch windows are full—consumers, not the broker, are the bottleneck.
+- `rabbitmq_channel_messages_acked_total` vs delivered: acks lagging
+  deliveries signals slow processing or an oversized prefetch.
+- `messages_unacknowledged` per queue: should stay near `prefetch ×
+  consumers`; far higher means a consumer forgot to set prefetch (`0`).
 
 ## Try it
 
-The lab fills the `work` queue with 9,000 jobs before your program starts.
-The program consumes them with prefetch 1 and one ack per message. The
-jobs themselves take no time, so the only bottleneck is how the consumer
-talks to the broker. It's stopped after 3 seconds.
+Before your code runs, the lab loads 9,000 jobs into the durable `work`
+queue. The starter consumes them with `prefetch_count=1` and one ack per
+message. The jobs themselves do no work, so protocol round trips alone
+cause the script to hit the 3-second timeout.
 
-Tune it so all 9,000 are processed in time, with manual acks and a
-bounded prefetch.
+Update the consumer to finish all 9,000 jobs within 3 seconds while
+keeping **manual acks** (do not switch to `auto_ack=True`, which drops
+at-least-once guarantees):
+
+1. Set a bounded `prefetch_count` (between 50 and 1,000—e.g. 250).
+2. Acknowledge in batches using `multiple=True` (e.g. every 100 messages).
+3. Flush any remaining unacked messages before cancelling and closing.
 
 > [!NOTE]
-> When each job takes real time (a database write, an HTTP call), prefetch
-> matters less than parallelism: more consumers, or a consumer that
-> processes several messages concurrently and acks each when done.
+> When each job does real I/O (a database write or HTTP call), prefetch
+> alone stops helping once the worker is busy. Scale throughput by adding
+> more consumers or processing messages concurrently and acking each as it
+> completes.

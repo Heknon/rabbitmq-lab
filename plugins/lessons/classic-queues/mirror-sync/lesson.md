@@ -50,34 +50,62 @@ sources:
 - "cmd:rabbitmqctl sync_queue"
 ---
 
-A mirror that joins a queue after messages are already in it starts
-**empty**. It receives every *new* message, so it's **unsynchronised**
-until either:
+When a new mirror joins a classic queue that already holds messages—either
+because you just applied a mirroring policy or because a node restarted after
+maintenance or a crash—that mirror starts **completely empty**.
 
-- every older message has been consumed (then both copies match), or
-- the queue is **synchronised**: the leader copies its messages to the mirror.
+From the moment it joins, the leader replicates every **new** message (and
+every ack) to the mirror, so the mirror stays current on new traffic. However,
+it is missing every message that was already in the queue before it joined:
 
-Until then, if the leader fails, the mirror can only be promoted by losing
-the messages it doesn't have, and by default RabbitMQ refuses (next lesson).
+```text
+  Leader: [ old_1..old_N, new_1, new_2 ]
+  Mirror: [               new_1, new_2 ]  <- UNSYNCED
+            <-- missing -->
+```
 
-This happens every time a node **restarts**: its mirrors come back empty.
-With `ha-sync-mode: automatic` they sync at once; with `manual` (the
-default) they wait. Synchronising **blocks the queue**: no publishes,
-deliveries or acks until it finishes. That's quick for 1,000 messages and
-can take many minutes for 10 million.
+Because of that gap, the mirror is **unsynchronised**. Until it catches up,
+promoting it on failover would permanently lose `old_1..old_N`—which is why
+RabbitMQ refuses to promote an unsynchronised mirror on a clean shutdown
+(covered in the next lesson).
 
-| | `automatic` | `manual` |
+### Two ways an unsynchronised mirror catches up
+
+1. **Natural drain:** consumers work through `old_1..old_N`. The instant the
+   last pre-existing message is acknowledged, the leader and mirror hold the
+   exact same set of messages and the mirror becomes synchronised automatically
+   with **zero blocking**.
+2. **Explicit synchronisation:** the leader copies its existing backlog to the
+   mirror in batches—either automatically (`ha-sync-mode: automatic`) or on
+   demand (`rabbitmqctl sync_queue -p <vhost> <queue>`).
+
+### The catch: synchronisation blocks the queue
+
+While a classic mirrored queue is synchronising, **the queue is completely
+blocked**—no publishes, no deliveries, and no acks are processed until the copy
+finishes (or is cancelled with `cancel_sync_queue`). Copying 1,000 small
+messages takes a fraction of a second; copying 10 million messages can freeze a
+production queue for minutes.
+
+| Behaviour | `ha-sync-mode: automatic` | `ha-sync-mode: manual` (default) |
 |---|---|---|
-| After a node restart | full sync at once, queue blocked meanwhile | mirror stays unsynced until old messages drain |
-| Risk | long blocks for long queues | a failover may refuse to promote |
+| On mirror join / node restart | Copies backlog immediately; queue blocked during copy | Mirror stays unsynced until old messages drain or you run `sync_queue` |
+| Operational risk | Long stalls on deep queues during restarts | Failover may refuse to promote (or lose data) if the leader goes down before drain |
 
 ## Try it
 
-Someone added a mirroring policy to three queues that were already full,
-with `ha-sync-mode: manual`. Find which mirrors aren't synchronised, then
-synchronise them without losing a message.
+Someone applied a mirroring policy with `ha-sync-mode: manual` to three queues
+in your vhost (`payments`, `refunds`, `ledger`) that already had messages in
+them.
+
+1. **Inspect first** (before changing anything) to see which mirrors are
+   behind:
+   `rabbitmqctl list_queues -p $VHOST name messages slave_pids synchronised_slave_pids`
+2. Synchronise every unsynchronised mirror without losing a message.
+3. Re-run `list_queues` to confirm every PID in `slave_pids` now also appears
+   in `synchronised_slave_pids` and that all messages are intact.
 
 > [!TIP]
-> `rabbitmqctl list_queues ... slave_pids synchronised_slave_pids` lists all
-> mirrors and the synchronised ones side by side. A pid in the first list but
-> not the second is a mirror that's behind.
+> Reading `slave_pids` next to `synchronised_slave_pids` is your fastest health
+> check before any node maintenance: any PID present in the first column but
+> missing from the second is a mirror that is behind.

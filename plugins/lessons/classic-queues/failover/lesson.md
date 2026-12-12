@@ -69,19 +69,59 @@ sources:
 - "course/evidence/node_failure.plain.out"
 ---
 
-The pipeline's queues are mirrored with `exactly 2`: each has a leader and
-one mirror on another node. `billing`'s leader is on **rmq2**.
+When a mirrored queue's leader node crashes abruptly (like a VM crash or
+`kill -9`), four things happen in sequence:
 
-When you press **Start experiment**, the lab records 45 s of baseline,
-**kills rmq2** (no clean shutdown: the process just dies, like a VM crash),
-waits 60 s, starts it again and watches 75 s of recovery. The chart plots
-billing's processing rate.
+```text
+  Before:   [ rmq2: leader ] --GM--> [ rmq1: mirror (synced) ]
+  Crash:    [ rmq2: DEAD   ]         [ rmq1: PROMOTED LEADER ]
+  Recovery: [ rmq2: mirror ] <--GM-- [ rmq1: stays leader    ]
+```
 
-Before you start, note billing's mirror: `rabbitmqctl list_queues -p
-pipeline name pid slave_pids synchronised_slave_pids`. Run it again during
-the fault and after recovery.
+1. **Promotion of the oldest synchronised mirror.** Surviving nodes detect the
+   loss of the leader and promote the oldest synchronised mirror to take over
+   as the new leader.
+2. **Message guarantees (confirms vs in-flight).** For a mirrored queue, the
+   leader sends a **publisher confirm** only *after* every mirror has accepted
+   the message. Anything already confirmed to the publisher is safely on the
+   promoted mirror; only messages still in flight (not yet confirmed) can be
+   lost during a sudden crash.
+3. **Consumer impact and redeliveries.** Consumers connected to the crashed
+   node lose their TCP connection and reconnect to a surviving node. Consumers
+   connected to *other* nodes keep their TCP connection, but by default
+   RabbitMQ sends them a **consumer cancellation notification**
+   (`basic.cancel`) on failover so they know leadership changed and can
+   re-consume cleanly (clients can opt out with
+   `x-cancel-on-ha-failover: false`). Either way, any messages that were
+   delivered to consumers on the old leader but not yet acknowledged
+   (`unacked`) are requeued and **redelivered** by the new leader—so consumer
+   handlers must be idempotent.
+4. **Sticky leadership on recovery.** When the crashed node starts back up, it
+   does **not** take leadership back. The promoted node remains the leader, and
+   the returning node spawns a fresh mirror (which automatically syncs if
+   `ha-sync-mode: automatic` is set).
+
+## Run the experiment
+
+In the `pipeline` vhost, every queue is mirrored with `exactly 2` and
+`ha-sync-mode: automatic`. `billing`'s leader starts on **`rmq2`**.
+
+Before starting, inspect where `billing`'s leader and mirror live:
+
+```sh
+rabbitmqctl list_queues -p pipeline name pid slave_pids synchronised_slave_pids
+```
+
+Then press **Start experiment**:
+
+1. **Baseline (45 s):** `billing` processes orders normally on `rmq2`.
+2. **Fault (60 s):** the lab **kills `rmq2`** abruptly (no graceful shutdown).
+   Watch `billing`'s rate on the chart and re-run `list_queues` to see which
+   node became the new leader.
+3. **Recovery (75 s):** `rmq2` restarts and rejoins. Re-run `list_queues` to
+   see where `billing`'s leader sits now and how its mirror recovers.
 
 > [!TIP]
-> A 30 s rate window smooths over a short dip. Look at the raw counter in
-> Explore (`increase(pipeline_processed_total{role="billing"}[10s])`) to see
-> how long the gap really was.
+> The chart's 30 s rate window smooths over brief dips. Open Explore and query
+> `increase(pipeline_processed_total{role="billing"}[10s])` to see how short
+> the actual failover gap was.

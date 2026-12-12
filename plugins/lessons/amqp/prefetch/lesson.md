@@ -46,28 +46,75 @@ hints:
 - "With prefetch 10, the slow worker holds at most 10 jobs; the fast one keeps taking the rest as it acks."
 ---
 
-When a consumer subscribes, the broker starts **pushing** messages to it.
-How many may it push before the consumer acks some? That's the **prefetch**
-(`basic.qos`):
+RabbitMQ **pushes** messages to consumers rather than waiting for consumers
+to ask for one at a time. That raises an immediate question: if a queue has
+10,000 ready messages and two workers connect, how many should the broker
+push to each worker before waiting for acknowledgements?
 
-| Prefetch | Effect |
+That limit is the **prefetch count**, configured with `basic.qos`:
+
+```python
+channel.basic_qos(prefetch_count=10)
+```
+
+Call `basic_qos` on each consumer's channel **before** calling `consume()`
+or `basic_consume()`.
+
+### Why unlimited prefetch (`0`) breaks fair dispatch
+
+By default, `prefetch_count` is **`0` (unlimited)**. RabbitMQ pushes every
+ready message immediately to whichever consumers are connected right now,
+without waiting to see how fast each one actually works:
+
+```text
+  prefetch = 0 (unlimited)        prefetch = 10 (bounded)
+  [ jobs ] ==200==> slow worker   [ jobs ] -10-> slow worker
+           ---0---> fast (idle!)           -10-> fast (keeps
+                                                 pulling!)
+```
+
+Two bad things happen without a prefetch:
+
+1. **Starvation and slow draining.** Whichever consumer subscribes first can
+   be handed the entire backlog—or a slow worker gets half the queue piled
+   up **unacked** in its client buffer. Once the fast worker finishes its
+   share, it sits idle because the remaining messages are locked up as
+   unacked on the slow worker. Adding more workers doesn't help either.
+2. **Client OOM crashes.** Pushing hundreds of thousands of messages into a
+   single worker's RAM can OOM-kill the process, forcing RabbitMQ to requeue
+   and redeliver the entire pile.
+
+### Choosing a prefetch value
+
+| Prefetch | Behavior |
 |---|---|
-| 0 (the default) | no limit: the broker sends every ready message to the consumers subscribed right now |
-| 1 | strictly one at a time: fair, but each message waits a network round trip |
-| 10 to 300 | the usual range: enough in flight to keep the consumer busy |
+| `0` (default) | Unlimited: broker dumps the queue into client buffers. Avoid in production. |
+| `1` | Strictly one message in flight per consumer: maximally fair, but every message stalls for a full network round trip before the next arrives. |
+| `10`–`300` | Sweet spot for most workloads: keeps the network pipeline full while capping unacked messages per worker. |
 
-With no limit, the consumer that subscribes first can be handed the whole
-backlog, and a slow one holds its share **unacked** in its client buffer. The fast consumer runs dry while the slow
-one works through its pile. More consumers don't help: the messages aren't
-in the queue to take.
+A practical starting rule is:
 
-A rough sizing rule: prefetch ≈ (messages per second one consumer handles) ×
-(round-trip time) × 2, then round up. Measure, don't guess: the management
-UI's *consumer utilisation* is near 100% when the prefetch is high enough.
+`prefetch ≈ (messages/sec per consumer) × (network RTT in seconds) × 2`
+
+Then measure instead of guessing: in the Management UI, check the queue's
+**consumer utilisation**. If it's well below 100% while the queue has a
+backlog, your workers are waiting on the network and need a slightly higher
+prefetch.
+
+> [!WARNING]
+> Setting a prefetch only limits **manual-ack** consumers. With
+> `auto_ack=True`, RabbitMQ ignores `prefetch_count` completely because
+> messages are never in the unacked state.
 
 ## Try it
 
-The lab put 200 jobs in `jobs`. The starter runs two workers at once: one
-takes 5 ms per job, the other 50 ms. Run it and look at the last line: without
-a prefetch, whichever worker subscribes first is handed every job. Set a
-prefetch so the work is shared by speed.
+The lab pre-loaded 200 jobs into queue `jobs`. The starter launches two
+worker threads concurrently: `fast` (5 ms per job) and `slow` (50 ms per
+job), each with its own connection and channel.
+
+Click **Run** first as-is and read the final line of output: with no
+prefetch, whichever worker subscribes first grabs every job (and `jobs`
+spikes to 200 unacked). Add `channel.basic_qos(prefetch_count=...)` (between
+1 and 20) in `worker()` before `channel.consume(...)` so both workers share
+the load proportionally to their speed.
+

@@ -49,38 +49,79 @@ hints:
 - "Transient (the provider answered 503): `time.sleep(0.5)` then `ch.basic_nack(method.delivery_tag, requeue=True)`."
 ---
 
-Not every message can be processed. When the consumer can't, it has three
-answers besides `basic_ack`:
+When a consumer receives a message and cannot process it, calling
+`basic_ack` would silently lose the work, while leaving it unacked forever
+blocks the queue. Instead, AMQP gives you negative acknowledgements—and
+forces you to answer one critical question: **should this message be
+requeued?**
+
+### `basic_reject` vs. `basic_nack`
 
 | Call | Effect |
 |---|---|
-| `basic_reject(tag, requeue=False)` | drop the message (or dead-letter it, if the queue has a DLX) |
-| `basic_nack(tag, requeue=True)` | put it back in the queue, near the head; it will be redelivered, usually at once |
-| `basic_nack(tag, multiple=True, ...)` | the same for every unacked message up to `tag` |
+| `basic_reject(tag, requeue=False)` | Discard the message (or route it to a dead-letter exchange if configured). |
+| `basic_nack(tag, requeue=True)` | Return the message to the queue, near the head, for redelivery. |
+| `basic_nack(tag, multiple=True, ...)` | Apply the same decision to *every* unacked message up to `tag`. |
 
-`basic_reject` and `basic_nack` differ only in that `nack` can cover several
-messages. The important choice is **requeue**, and it depends on *why* the
-processing failed:
+The only protocol difference is that `basic_reject` (standard AMQP 0-9-1)
+acts on a single delivery, whereas `basic_nack` (a RabbitMQ extension) adds
+`multiple=True`. The real engineering decision is `requeue=True` vs.
+`requeue=False`, which depends entirely on **why** processing failed:
 
-- **Permanent**: the message is malformed, or refers to something that
-  doesn't exist. Retrying will fail the same way forever. Don't requeue.
-- **Transient**: the database timed out, the provider returned 503. Retrying
-  later may well work. Requeue, but not in a tight loop.
+```text
+  processing failed
+     |-- Permanent (bad JSON, invalid field)
+     |     --> basic_reject(tag, requeue=False)  [drop / DLX]
+     |
+     +-- Transient (503, DB timeout)
+           --> pause, then basic_nack(tag, requeue=True)
+```
 
-A requeued message comes back immediately, so a consumer that requeues every
-failure turns one bad message into a loop that burns CPU on the consumer
-and the broker. This is the most common cause of a "redelivery storm".
+### Permanent vs. transient failures
+
+- **Permanent failure (poison message):** The payload is malformed, fails
+  validation, or references a deleted record. Retrying it ten thousand times
+  will fail ten thousand times. Reject it with `requeue=False`.
+- **Transient failure:** A downstream API returned HTTP 503, or the database
+  briefly timed out. Retrying a moment later is likely to succeed. Requeue
+  it with `requeue=True`—but **never in a tight loop**.
+
+> [!CAUTION]
+> **Redelivery storms:** When you call `basic_nack(tag, requeue=True)`,
+> RabbitMQ puts the message back near the head of the queue and redelivers
+> it *immediately*. A consumer that blindly requeues every exception turns a
+> single poison message into a tight loop running thousands of times per
+> second—pegging CPU on both the broker and the consumer while starving
+> healthy messages behind it.
+
+Adding a short pause (`time.sleep(0.5)`) before requeueing a transient
+failure stops the tight spin and gives the downstream time to recover. (In
+production, delayed retry queues with TTL + dead-lettering are even better
+because they avoid stalling the consumer thread while waiting.)
 
 ## Try it
 
-The lab put 23 payments in `payments`: 20 valid and 3 malformed (the amount
-isn't a number). The payment provider (the ledger) also fails three of the
-valid ones with 503 for the first 3 seconds of the run.
+The lab put 23 payments in queue `payments`: 20 valid and 3 malformed
+(`amount: "oops"`). For the first 3 seconds of the run, the payment provider
+(the ledger) also rejects three valid payments (`pay-4`, `pay-11`, `pay-17`)
+with HTTP 503.
 
-The starter requeues every failure. Make it reject the malformed payments
-and retry the transient failures until they succeed.
+The starter currently catches `(Malformed, Unavailable)` together and calls
+`basic_nack(..., requeue=True)` on both—causing the malformed messages to
+loop until the 15-second guard stops the script.
+
+Split the exception handling so that:
+
+- `Malformed` payments are rejected with `requeue=False`,
+- `Unavailable` payments pause briefly (e.g. `time.sleep(0.5)`) and are
+  requeued with `requeue=True` until the provider recovers.
+
+Click **Run** and verify all 20 valid payments are charged once with low
+redeliveries.
 
 > [!NOTE]
-> Rejecting without a dead-letter exchange throws the message away. That's
-> rarely what you want in production: the *Dead letters* module shows how to
-> keep them.
+> Calling `requeue=False` on a queue with no dead-letter exchange (DLX)
+> permanently deletes the message. In production you almost always attach a
+> DLX so rejected messages are preserved for inspection—covered in the
+> *Dead letters* module.
+

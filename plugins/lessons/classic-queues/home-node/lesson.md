@@ -71,27 +71,71 @@ sources:
 - "course/evidence/node_failure.py"
 ---
 
-Every classic queue lives on **one node**: its Erlang process and its
-messages are there and nowhere else. Clients can connect to any node; the
-cluster forwards their traffic to the queue's node, its *home node* (the
-management UI calls it the queue's **node**).
+Every classic queue in RabbitMQ lives on **one node**—its **home node**
+(shown as **Node** in the Management UI). That single node hosts the queue's
+Erlang process, its in-memory state, and its on-disk messages.
 
-The pipeline's queues were declared on different nodes:
+What *is* shared across the cluster is **cluster metadata**: exchanges,
+bindings, virtual hosts, users, policies, and **queue definitions** (including
+which node owns each queue). Every node keeps a full copy of this metadata.
+
+Because every node knows where every queue lives, clients can connect to
+**any** node in the cluster. If a publisher or consumer connects to `rmq1` and
+targets a queue whose home node is `rmq3`, `rmq1` looks up the queue in its
+local metadata and transparently forwards the AMQP frames over the internal
+cluster link:
+
+```text
+  Cluster metadata (exchanges, bindings, defs) on ALL nodes
+
+  Client -> [ rmq1 ] ---- Erlang link ----> [ rmq3 ]
+            no queue                        shipping queue
+            (forwards)                      (process + disk)
+```
+
+This split explains what happens when a node goes down:
+
+- **Queues on surviving nodes** keep running normally. Clients that were
+  connected to the dead node simply reconnect to a surviving node and resume.
+- **Queues whose home node is down** become unavailable. Surviving nodes still
+  know the queue exists (its definition is in cluster metadata), so they do
+  *not* recreate or move it elsewhere. Instead, trying to declare or consume it
+  fails with `NOT_FOUND - home node ... is down or inaccessible`, and newly
+  published messages routed to it have nowhere to go.
+- **Persistent messages in durable queues** sit safely on the stopped node's
+  local disk. They aren't lost or migrated; they return when that node comes
+  back online.
+
+In this lab's `pipeline` vhost, the queues are spread across all three nodes:
 
 | Queue | Home node |
 |---|---|
-| `email`, `reporting`, `orders.dead` | rmq1 |
-| `billing` | rmq2 |
-| `shipping` | rmq3 |
+| `email`, `reporting`, `orders.dead` | `rmq1` |
+| `billing` | `rmq2` |
+| `shipping` | `rmq3` |
 
-Normally they're **mirrored** by a policy (a later module). For this
-experiment the lab turns mirroring off, so you see the plain behaviour.
+Normally the pipeline's queues are **mirrored** by a policy (covered in the
+next module). For this experiment, the lab temporarily turns mirroring off so
+you can observe plain, single-node classic queue behavior.
 
-When you press **Start experiment**, the lab records 45 s of baseline, stops
-**rmq3** for 60 s, starts it again and watches 60 s of recovery. The chart
-plots email's processing rate. Use the console during the experiment:
-`rabbitmqctl list_queues -p pipeline name node state messages` shows what
-each node thinks.
+## Run the experiment
+
+Press **Start experiment** to run three phases:
+
+1. **Baseline (45 s):** all services process orders normally while mirroring is
+   disabled.
+2. **Fault (60 s):** the lab stops **`rmq3`** cleanly. Watch the chart (which
+   plots `email`'s processing rate) and check Grafana's
+   `pipeline_processed_total` by `role` to see which services continue and
+   which drop to zero.
+3. **Recovery (60 s):** `rmq3` starts back up and rejoins the cluster.
+
+While the fault is active, inspect the cluster from the console:
+
+- `rabbitmqctl list_queues -p pipeline name node state messages` — check each
+  queue's home `node` and whether its `state` is `running` or `down`.
+- `rabbitmqctl cluster_status` — compare `Disk Nodes` against `Running Nodes`.
 
 > [!NOTE]
-> Mirroring comes back on when the experiment ends.
+> Mirroring is automatically re-enabled when the experiment finishes.
+

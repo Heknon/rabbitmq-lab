@@ -47,32 +47,69 @@ sources:
 - "cmd:rabbitmqctl set_policy"
 ---
 
-In 3.x, a classic queue can be **mirrored**: a *leader* on one node (the
-docs and the CLI still say *master*) and one or more *mirrors* (*slaves*)
-on others. Every operation goes through the leader, which replicates it to
-the mirrors. If the leader's node fails, the oldest synchronised mirror is
-promoted.
+A plain classic queue lives on one node: if that node goes down, the queue
+goes down with it. In RabbitMQ 3.x, **classic queue mirroring** adds high
+availability by pairing the queue's **leader** (called *master* in older docs
+and `rabbitmqctl` columns) with one or more **mirrors** (*slaves*) on other
+nodes.
 
-Mirroring is configured only by **policy**, never by queue arguments:
+Under the hood, the leader and its mirrors form a **Guaranteed Multicast (GM)
+group**. Every queue operation—publishes, consumer deliveries, and
+acknowledgements—goes through the **leader first**, which replicates each step
+to its mirrors. Consumers never read directly from mirrors:
+
+```text
+  Clients (pub + consume)
+            |
+            v
+     [ rmq1: leader ] --- GM replication ---> [ rmq2: mirror ]
+                                                (standby copy)
+     [ rmq3: no copy ]   (with ha-mode: exactly, ha-params: 2)
+```
+
+If the leader's node fails, the **oldest synchronised mirror** is promoted to
+become the new leader.
+
+### Configuring mirroring with policies
+
+Mirroring is controlled **exclusively by policies**, never by queue arguments,
+so you can add, adjust, or remove mirrors dynamically without recreating
+queues:
 
 | Key | Values | Meaning |
 |---|---|---|
-| `ha-mode` | `exactly`, `all`, `nodes` | how many copies, or which nodes |
-| `ha-params` | a number (for `exactly`) or a node list (for `nodes`) | `exactly` counts the leader: 2 means leader + 1 mirror |
-| `ha-sync-mode` | `manual` (default), `automatic` | does a new mirror copy the existing messages? |
-| `ha-promote-on-shutdown`, `ha-promote-on-failure` | `when-synced`, `always` | may an unsynchronised mirror be promoted? |
+| `ha-mode` | `exactly`, `all`, `nodes` | How many copies, or which specific nodes |
+| `ha-params` | integer (`exactly`) or node list (`nodes`) | `exactly` **includes the leader**: `2` = 1 leader + 1 mirror |
+| `ha-sync-mode` | `manual` (default), `automatic` | Whether a newly joined mirror copies existing messages |
+| `ha-promote-on-shutdown`, `ha-promote-on-failure` | `when-synced`, `always` | Whether an unsynchronised mirror may be promoted |
 
-`exactly 2` is the usual choice on a 3-node cluster: every queue survives one
-node failure, and each message is copied once, not twice (`all` on three
-nodes copies it twice for no extra safety against one failure).
+On a 3-node cluster, `exactly` with `ha-params: 2` (a JSON **number**, not the
+string `"2"`) is the usual sweet spot: every queue survives any single-node
+failure while paying for one replicated copy instead of two (`all` copies every
+message twice without improving single-failure survival).
+
+Watch out for **regular expression matching** in policy patterns. Patterns are
+**unanchored** by default, and `.` matches any character:
+
+- `orders` matches `orders.eu` *and* `orders-archive`.
+- `^orders.` still matches `orders-archive` because `.` matches `-`.
+- `^orders\.` anchors at the start and matches a literal dot.
 
 ## Try it
 
-Your vhost has five queues. Mirror the three regional order queues to
-exactly two nodes with automatic synchronisation. `orders-archive` and
-`audit` must stay unmirrored.
+Your vhost contains five queues: `orders.eu`, `orders.us`, `orders.apac`,
+`orders-archive`, and `audit`.
+
+1. Create a policy (applied to `queues`) that mirrors only the three regional
+   order queues (`orders.eu`, `orders.us`, `orders.apac`) to **exactly two
+   nodes** with **automatic** synchronisation, leaving `orders-archive` and
+   `audit` unmirrored.
+2. Verify with
+   `rabbitmqctl list_queues -p $VHOST name policy pid slave_pids synchronised_slave_pids`.
+   Each regional queue should show your policy name, one PID in `slave_pids`,
+   and that same PID in `synchronised_slave_pids`.
 
 > [!NOTE]
-> Classic queue mirroring is deprecated in 3.x and **removed in 4.0**; the
-> replacement is quorum queues (Operations track). Your team's cluster runs
-> on it today, so this is how its queues are protected now.
+> Classic queue mirroring is deprecated in 3.x and **removed in 4.0**,
+> replaced by **quorum queues** (covered in the Operations track). Because
+> existing 3.x clusters rely on it today, knowing how it works is essential.

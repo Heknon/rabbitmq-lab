@@ -50,44 +50,70 @@ hints:
 - "`basic_qos(prefetch_count=1)`: the next message is delivered only after the previous one is acked."
 ---
 
-When a consumer receives a message and doesn't ack it within the **consumer
-timeout**, the broker closes the channel with:
+If a buggy consumer grabs a message and hangs forever—stuck on a deadlocked
+thread or a forgotten `basic_ack`—that unacked message stays pinned in broker
+memory, prevents classic queues from reclaiming disk space, and is never
+redelivered to healthy workers. To protect itself, RabbitMQ enforces a
+**consumer delivery acknowledgement timeout**. When an unacked delivery sits
+too long, the broker forcefully closes the channel with:
 
 ```text
 PRECONDITION_FAILED - delivery acknowledgement on channel 1 timed out
 ```
 
-Every unacked message on that channel goes back to the queue and is
-delivered again, often to the same slow consumer, so the work is done twice
-and the cycle repeats. It protects the broker from consumers that are stuck
-forever while holding messages (which also stops a classic queue from
-reclaiming disk space).
+Every unacked message on that channel is immediately requeued and redelivered,
+often straight back to the same slow consumer—causing work to be duplicated
+and triggering the exact same timeout all over again.
 
-The clock starts when the broker **sends** the message, not when your code
-gets to it. Messages waiting in the client's prefetch buffer are already
-ticking. A handler that takes a while is fine on its own; a handler that
-takes a while **times a large prefetch** is what times out.
+## The prefetch trap: when does the clock start?
 
-| Setting | Where | Default |
+The detail that catches most teams off guard is **when the timer begins**.
+RabbitMQ starts the countdown the moment it **delivers** a message over the
+wire—*not* when your handler loop picks it up. Messages waiting in your
+client's prefetch buffer are already ticking.
+
+```text
+prefetch=10, handler=1.2 s, timeout=3.0 s:
+t=0.0 s  broker sends msg 1..10 (all 10 clocks start!)
+t=1.2 s  msg 1 acked
+t=2.4 s  msg 2 acked
+t=3.0 s  msg 3..10 TIME OUT -> channel closed!
+```
+
+A 1.2-second handler easily fits inside a 3-second timeout on its own. What
+breaks it is **slow handler × large prefetch**: message #3 waits 2.4 seconds
+in the local buffer before your code even sees it, leaving only 0.6 seconds
+for 1.2 seconds of work.
+
+## Configuring the timeout
+
+| Setting | Scope | Default |
 |---|---|---|
-| `consumer_timeout` | `rabbitmq.conf`, whole node, in ms | 1,800,000 (30 min) |
-| `consumer-timeout` | policy key, per queue | none |
+| `consumer_timeout` | `rabbitmq.conf` (whole node, in ms) | `1800000` (30 min) |
+| `consumer-timeout` | policy key (per queue, in ms) | none (uses node default) |
 
-The broker checks for timed-out deliveries on each channel tick, every 60 s
-by default (this lab ticks every 2 s, so you see it within a run), so the
-real cut-off is the timeout plus up to a minute.
+RabbitMQ checks for expired deliveries on a periodic channel tick—every 60 s
+by default (shortened to 2 s in this lab so you observe it quickly)—so in
+production the actual cutoff is the configured timeout plus up to one tick.
+
+> [!WARNING]
+> Do not "fix" consumer timeouts by enabling `auto_ack=True`. Auto-ack tells
+> the broker to forget messages the instant they are sent—disabling prefetch
+> flow control and silently losing every buffered message if the consumer
+> crashes.
 
 ## Try it
 
-`reports` holds 8 report jobs, and a policy sets its consumer timeout to
-**3 s**. Each report takes 1.2 s to generate (the ledger is slow on purpose).
-The starter consumes with a prefetch of 10, and the broker closes its channel
-part-way through.
+`reports` holds 8 report jobs, and a policy sets its `consumer-timeout` to
+**3 seconds**. Each report takes about 1.2 seconds to generate. The starter
+sets `prefetch_count=10`, so the broker closes its channel mid-run and
+requeues unacked reports.
 
-Fix the consumer so that every report is generated once and the channel is
-never closed, keeping manual acks.
+Adjust the consumer's QoS setting so that every report is generated **once**
+with zero redeliveries and no channel closures, while keeping manual acks.
 
 > [!TIP]
-> If a single message legitimately takes longer than the timeout (a video
-> encode), raise the timeout for that queue with a policy, or hand the work
-> off and ack, rather than raising it for the whole node.
+> If a *single* message genuinely takes longer than 30 minutes (for example,
+> video transcoding), raise `consumer-timeout` for that specific queue via a
+> policy—or persist the job state and ack—rather than raising the node-wide
+> default for every queue.

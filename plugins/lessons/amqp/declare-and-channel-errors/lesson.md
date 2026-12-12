@@ -40,32 +40,78 @@ hints:
 - "`queue_declare('orders', durable=True, arguments={'x-max-length': 1000})` matches the existing queue; `queue_declare('orders', passive=True)` only checks that it exists."
 ---
 
-`queue_declare` means "make sure this queue exists *with these settings*".
-If the queue exists with different settings (durability, `x-max-length`, a
-dead-letter exchange, the queue type), the broker refuses:
+Declaring a queue in AMQP looks deceptively like "create if missing,
+otherwise ignore." In reality, `queue_declare` is a **strict assertion**:
+*"make sure this queue exists with these exact flags and arguments."*
+
+### Declare equivalence (`406 PRECONDITION_FAILED`)
+
+If a queue already exists and your declaration disagrees on **any**
+setting—`durable`, `exclusive`, `auto_delete`, `x-queue-type`,
+`x-max-length`, or `x-dead-letter-exchange`—RabbitMQ rejects the call with
+a `406 PRECONDITION_FAILED` error:
 
 ```text
-406 PRECONDITION_FAILED - inequivalent arg 'x-max-length' for queue 'orders'
-in vhost 'run-...': received none but current is the value '1000' of type 'long'
+406 PRECONDITION_FAILED - inequivalent arg 'x-max-length'
+for queue 'orders': received none, current is '1000'
 ```
 
-Most errors in AMQP are **channel errors**: the broker closes the channel
-(not the connection) with a code and a reason. `404 NOT_FOUND` from a passive
-declare of a missing queue is one, and so is `406`. Two consequences:
+If you only want to check whether a queue already exists *without* creating
+it or matching its arguments, pass `passive=True`:
 
-1. A closed channel stays closed. Every later call on it fails with
-   `ChannelWrongStateError`. Code that catches the first error and carries on
-   with the same channel fails on the next line.
-2. Opening a new channel on the same connection is cheap and the right
-   recovery.
+- If the queue exists, `queue_declare(name, passive=True)` succeeds.
+- If it does not exist, RabbitMQ raises `404 NOT_FOUND`.
 
-This bites in production when someone adds an argument to a queue
-declaration, or when operators set arguments a client doesn't know about.
-Policies avoid it: settings applied by a policy are not part of the
-declaration, so they never conflict (the *Dead letters* module covers this).
+### How AMQP channel errors behave
+
+Both `404 NOT_FOUND` and `406 PRECONDITION_FAILED` are **channel errors**.
+When a channel error occurs, RabbitMQ **closes that channel**—while leaving
+the underlying TCP connection open and healthy:
+
+```text
+  TCP Connection (stays open)
+    |-- Channel 1 --(404 or 406)--> CLOSED by broker (dead)
+    +-- Channel 2 = connection.channel()  <-- fresh, ready!
+```
+
+This has two immediate consequences in Pika:
+
+1. **A closed channel stays closed forever.** Catching
+   `pika.exceptions.ChannelClosedByBroker` does *not* revive `channel`. Any
+   further call on that same channel object immediately raises
+   `ChannelWrongStateError`.
+2. **Recover by opening a new channel** on the existing connection:
+
+```python
+try:
+    channel.queue_declare("legacy", passive=True)
+except pika.exceptions.ChannelClosedByBroker:
+    channel = connection.channel()  # open a fresh channel
+    channel.queue_declare("legacy", durable=True)
+```
+
+> [!IMPORTANT]
+> **Why this bites in production:** Adding `x-max-length` or a dead-letter
+> exchange directly to a queue's declaration breaks every other service that
+> declares the same queue without those exact arguments. Using **RabbitMQ
+> policies** avoids `406` collisions altogether, because policy settings
+> are applied dynamically and are not part of the queue's declaration
+> arguments (covered in the *Dead letters* module).
 
 ## Try it
 
-The lab has already created `orders` with `x-max-length: 1000`. The starter
-checks whether queue `legacy` exists, creates it if not, declares `orders`,
-and publishes to both. It crashes twice. Make it finish.
+The lab has pre-created queue `orders` with `arguments={"x-max-length": 1000}`
+(and has *not* created `legacy`).
+
+Click **Run** first as-is to watch the starter hit **two** separate errors:
+
+1. After `queue_declare("legacy", passive=True)` fails with `404`, the
+   `except` block tries to reuse the dead channel (`ChannelWrongStateError`).
+   Open a fresh channel with `connection.channel()` before declaring `legacy`.
+2. `queue_declare("orders", durable=True)` fails with `406` because it omits
+   `x-max-length`. Declare `orders` with matching `arguments={"x-max-length": 1000}`
+   (or check it with `passive=True`).
+
+Fix both so all 20 messages reach `orders`, all 5 reach `legacy`, and the
+script exits cleanly.
+

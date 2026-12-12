@@ -68,39 +68,78 @@ hints:
 - "The queue with thousands of messages, no consumers and only the default binding is `export.2023`: `rabbitmqctl purge_queue -p $VHOST export.2023`."
 ---
 
-The management UI is fine for one queue. On call, at 3 a.m., with hundreds
-of queues over several vhosts, the CLI is faster, scriptable, and works when
-the management plugin is struggling. Everything in `rabbitmqctl list_*`
-takes the columns you want:
+The management UI is handy for eyeballing one queue on a quiet afternoon. On
+call at 3 a.m., across dozens of queues and multiple vhosts — or when the
+management plugin itself is sluggish under heavy load — `rabbitmqctl` is your
+most reliable instrument. It talks directly to the Erlang VM, can be piped
+and scripted (`--formatter json` or `--formatter table`), and queries live
+state.
+
+Unlike the management UI, which displays statistics sampled every few
+seconds, `rabbitmqctl list_queues` asks each queue process directly for its
+current counters. Every `list_*` command accepts the exact columns you want
+(run `rabbitmqctl list_queues --help` to see all available columns):
 
 ```sh
+# Queue depth, unacked work, and active consumer count
 rabbitmqctl list_queues -p <vhost> name messages messages_unacknowledged consumers
+
+# Which exchanges route to which queues (and with what routing key)
 rabbitmqctl list_bindings -p <vhost> source_name destination_name routing_key
-rabbitmqctl list_consumers -p <vhost>        # queue, channel, prefetch, ack mode
+
+# Active consumers: queue, channel pid, prefetch limit, and ack mode
+rabbitmqctl list_consumers -p <vhost>
+
+# Client connections: user, peer IP, open channels, and flow/blocking state
 rabbitmqctl list_connections name user peer_host channels state
 ```
 
-`list_queues` reads each queue process directly, so `messages` is current.
-The management UI's numbers are sampled every few seconds. Every
-`list_*` command also takes `--formatter json` for scripts. `--help` on any
-command lists its columns.
+### Telling an abandoned queue from a healthy idle queue
 
-A queue that holds messages but has **no consumers** and **nothing routed
-to it** is usually left over: a feature that was turned off, or a consumer
-that was renamed. It costs disk, and it makes node restarts slower.
+When disk usage creeps up, one common culprit is an **orphaned queue** left
+behind by a retired service or a renamed consumer. Messages pile up, nothing
+reads them, and every node restart takes longer because RabbitMQ has to
+recover that index from disk.
+
+Do not purge a queue just because `consumers` is `0`, though. Two very
+legitimate patterns also have zero consumers:
+
+- **Delay (TTL) queues**, where an exchange routes messages in to wait for a
+  per-message or per-queue TTL before dead-lettering them back to a work
+  queue.
+- **Batch-job queues** that fill up during the day and are drained by a
+  scheduled worker.
+
+Checking `list_bindings` tells the difference. Every queue automatically has
+one implicit binding from the **default exchange** (shown with an empty
+`source_name` and the queue's own name as `routing_key`). If a queue has
+messages, zero consumers, and **no binding other than that default one**,
+nothing in your routing topology is feeding it anymore.
+
+When you clean up an abandoned queue, know the difference between two
+destructive commands:
+
+- `rabbitmqctl purge_queue -p <vhost> <queue>` drops all *ready* messages
+  from the queue while keeping the queue definition and bindings intact.
+- `rabbitmqctl delete_queue -p <vhost> <queue>` removes the queue itself
+  (along with its messages and bindings).
 
 ## Try it
 
-Disk use on the node with your vhost keeps creeping up. Using only the
-console:
+Disk usage on the node hosting your vhost `$VHOST` is climbing. Using only
+the console:
 
-1. find which queue holds messages, has no consumers, and has no binding
-   except the default one;
-2. **purge** it. The data team wants the queue kept, empty.
+1. Run `rabbitmqctl list_queues -p $VHOST name messages consumers` to find
+   which queues hold messages and have no consumers.
+2. Run `rabbitmqctl list_bindings -p $VHOST source_name destination_name routing_key`
+   *before* touching any queue, to distinguish delay queues from truly
+   unrouted queues.
+3. **Purge** the forgotten queue so its message count drops to `0` while the
+   queue itself remains declared (the data team wants to keep it empty).
 
-Leave every other queue's messages alone.
+Leave every other queue's messages untouched.
 
 > [!NOTE]
-> A queue with no consumers isn't always garbage. Delay queues (messages
-> that wait for a TTL, then dead-letter back) and batch-job queues look
-> idle by design. The bindings tell them apart.
+> Always inspect bindings before purging. Purging a retry or delay queue
+> silently drops in-flight work that was supposed to be redelivered later.
+

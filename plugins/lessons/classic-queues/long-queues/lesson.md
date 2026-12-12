@@ -40,34 +40,69 @@ sources:
 - "metric:rabbitmq_queue_messages_paged_out"
 ---
 
-RabbitMQ is happiest when queues are **short**: messages arrive and are
-consumed soon after. A long queue isn't a database, and it costs you:
+RabbitMQ is built to move messages quickly from publishers to consumers—it is
+a **buffer**, not a database. When queues stay short (messages arrive and are
+consumed within seconds), RabbitMQ runs fast, uses little memory, and recovers
+in seconds. When a queue grows deep, four operational costs compound on its
+home node:
 
-- **Memory and disk.** Every message has an index entry, and messages that
-  don't fit in memory are paged to disk and read back later: more I/O on the
-  node that hosts the queue.
-- **Restarts.** A node rebuilds every queue's index when it starts; millions
-  of messages make the restart take minutes.
-- **Mirroring.** A new or restarted mirror must **synchronise**, copying the
-  whole queue, while the queue blocks (next module).
-- **Latency.** A message at the back of a queue of a million waits for the
-  million ahead of it.
+- **Memory and disk I/O.** Even with CQv2 and early paging, every queued
+  message still occupies index entries and disk space. Deep backlogs force
+  heavy disk writes on enqueue and heavy disk reads later when consumers catch
+  up—driving up I/O latency for every other queue on that node.
+- **Slow restarts.** When a node starts, it must recover and rebuild queue
+  indices from disk. Millions of queued messages can stretch a routine 10 s
+  restart into several minutes of downtime.
+- **Painful mirror synchronisation.** For classic mirrored queues (covered in
+  the next module), a restarted or newly added mirror must copy the entire
+  backlog while **blocking the queue**. A 1,000-message sync is invisible; a
+  10-million-message sync stalls production.
+- **End-to-end latency.** Classic queues are FIFO: a fresh message entering a
+  queue with 500,000 messages ahead of it waits for all 500,000 to drain first.
 
-So the first question on call is often "which queue is long, and is it
-growing?" The per-queue metrics answer it. This lab scrapes them from each
-node's `/metrics/detailed` endpoint for the `pipeline` vhost:
+### Reading per-queue depth in Prometheus / MetricsQL
+
+When you are on call, the first question is: *"Which queue is deep, and is it
+draining or growing?"*
+
+RabbitMQ's Prometheus plugin exposes two levels of queue metrics:
+
+- `/metrics` (aggregated): metrics like `rabbitmq_queue_messages` sum across an
+  entire node and have **no `queue` label**, avoiding cardinality explosions on
+  clusters with thousands of queues.
+- `/metrics/detailed` (per-queue): metrics prefixed with `rabbitmq_detailed_`
+  include `vhost` and `queue` labels. This lab scrapes them for the `pipeline`
+  vhost.
+
+To see every queue's current depth (collapsing any per-node scrape labels into
+one row per queue):
 
 ```promql
 sum by (queue) (rabbitmq_detailed_queue_messages{vhost="pipeline"})
 ```
 
+When reading depth over time, distinguish two patterns:
+
+```text
+  Healthy batch (bounded)        Stuck consumer (unbounded)
+     /\    /\    /\                          /
+    /  \  /  \  /  \                        /
+  _/    \/    \/    \__          __________/
+```
+
+A periodic **sawtooth** that drains back to zero is normal for a scheduled
+batch job; a queue that climbs steadily without draining signals a dead or
+under-provisioned consumer.
+
 ## Try it
 
-Write a query that returns **only the deepest queue** in the `pipeline`
-vhost right now, with its depth. Run it a few times over a minute and watch
-it change.
+Write a MetricsQL query that returns **only the single deepest queue** in the
+`pipeline` vhost right now, along with its message count. Run it a few times
+over a minute to see how its depth behaves.
 
 > [!TIP]
-> For alerting, depth alone is noisy. "Depth is above N **and** has grown
-> for 10 minutes" (`deriv(...[10m]) > 0`) catches a consumer that's down
-> without paging you for every batch job.
+> Alerting on raw queue depth alone pages you for every healthy batch job.
+> Combining a threshold with a positive growth rate—such as depth above `N`
+> **and** `deriv(...[10m]) > 0`—catches genuinely stuck consumers without
+> false alarms.
+

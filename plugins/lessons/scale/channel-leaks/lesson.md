@@ -36,37 +36,67 @@ hints:
 - "Closing the channel at the end of each request also stops the leak, but every request then pays for `channel.open` and `channel.close`: two round trips. Reuse it."
 ---
 
-A **channel** is a lightweight session inside a connection: on the broker
-it is an Erlang process with its own state (unacked messages, prefetch,
-confirm mode). Channels are cheap to *use* and not free to *keep*. Each one
-costs memory on the node, a row in the management database (with its
-statistics, emitted every collection interval) and a slot in the
-connection's channel table.
+A **channel** is a lightweight virtual session multiplexed over a single
+TCP connection. Because channels are much cheaper than connections, it is
+easy to treat them as disposable—until a service quietly leaks them and
+crashes hours after a deploy.
 
-A connection may open at most `channel_max` channels, negotiated at
-connect time. RabbitMQ 3.13 offers 2,047 by default. A leak (a channel
-opened per request and never closed) looks harmless until it hits that
-number; then opening a channel fails, usually inside some unrelated request,
-hours or days after the deploy.
+## Why channels aren't free
 
-On a production cluster, watch:
+On the broker, every open channel is a dedicated Erlang process holding
+its own state: prefetch limits, unacknowledged delivery table, publisher
+confirm sequence numbers, and a statistics entry emitted to the management
+database on every collection interval. It also occupies a numbered slot in
+the connection's channel table.
 
-- `rabbitmq_channels` per node growing while `rabbitmq_connections` stays
-  flat. The ratio of channels to connections should be small and steady;
-- the per-connection channel count in the management UI (*Connections*,
-  column *Channels*);
-- node memory creeping up with no backlog to explain it.
+During the AMQP handshake, client and broker negotiate **`channel_max`**—
+**2,047** by default on RabbitMQ 3.13.
+
+```text
+Leaking handler (opens a channel per request, never closes):
+  req 1 ──▶ ch #1  (kept open)
+  req 2 ──▶ ch #2  (kept open)
+  ...
+  req 2048 ──▶ CRASH: channel_max (2047) exceeded!
+
+Reused channel (opened once at startup):
+  req 1..3000 ──▶ ch #1 ──▶ basic.publish (0 extra RTTs)
+```
+
+A leak looks harmless in development and staging where tests only send a
+few dozen requests. In production, the connection runs out of channel IDs
+hours or days later, failing abruptly inside whatever unrelated request
+happens to be #2,048.
+
+> [!TIP]
+> Closing the channel at the end of every request stops the leak, but it
+> still hurts throughput: every request pays two extra network round trips
+> (`channel.open`/`open-ok` and `channel.close`/`close-ok`) plus Erlang
+> process setup and teardown. Create a channel once and reuse it.
+
+## How to spot a channel leak in production
+
+- `rabbitmq_channels` climbs steadily on a node while
+  `rabbitmq_connections` stays flat—the channels-to-connections ratio
+  should remain small and constant.
+- In the Management UI (*Connections* tab, *Channels* column), one
+  client connection shows hundreds or thousands of open channels.
+- Node memory creeps upward over hours with no message backlog to explain
+  it.
 
 ## Try it
 
-`handle_request` simulates a web handler: for each of 3,000 requests it
-publishes one audit event. It opens a fresh channel each time and never
-closes it. Run it and read the error.
+In the starter code, `handle_request` simulates a web handler serving
+3,000 requests. Each request opens a fresh channel to publish one audit
+event and never closes it. Run the starter first and read the error when
+it hits `channel_max`.
 
-Fix the handler so it reuses one channel. The checks count the
-`channel.created` events the broker emitted for your vhost.
+Fix the code so it opens **one** channel next to the connection and reuses
+it for every call to `handle_request`. The checks verify all 3,000 events
+were published and that at most two `channel.created` events occurred.
 
 > [!NOTE]
 > pika's `BlockingConnection` and its channels are not thread-safe. In a
-> threaded web server, give each worker thread its own connection and
-> channel (or a small pool of them), created once and reused.
+> multi-threaded web server, give each worker thread its own long-lived
+> connection and channel (or borrow them from a small pool), rather than
+> sharing one channel across threads or opening one per request.

@@ -55,34 +55,80 @@ hints:
 - "`lab restart sbx3`, then on sbx3: `rabbitmqctl stop_app`, `rabbitmqctl reset`, `rabbitmqctl join_cluster rabbit@sbx1`, `rabbitmqctl start_app`."
 ---
 
-**#infra, 11:05**: *"new VM rmq-sbx3 won't join. `join_cluster` just says
+**#infra, 11:05**: *"New VM `rmq-sbx3` won't join. `join_cluster` just says
 `noconnection`. Network team says the firewall is open."*
 
-Two RabbitMQ nodes cluster only if they can reach each other on the
-**inter-node port** (25672 by default, plus epmd on 4369) **and** share the
-same **Erlang cookie**. The cookie is a shared secret in
-`/var/lib/rabbitmq/.erlang.cookie` (mode 400, owned by `rabbitmq`); the
-node reads it once, at start-up. A node that presents the wrong cookie is
-rejected, and the error the joining side sees is just a lost connection.
+When one RabbitMQ node tries to contact another, three things have to succeed
+in sequence before they can exchange a single cluster message:
 
-Typical causes on VMs:
+```text
+  sbx3 (joining)                sbx1 (cluster)
+    │                             │
+    ├─ 1. TCP 4369 (epmd) ───────►│ "Port for rabbit@sbx1?"
+    │◄──────── port 25672 ────────┤
+    ├─ 2. TCP 25672 (dist) ──────►│ Open inter-node socket
+    ├─ 3. Cookie challenge ──────►│ Verify .erlang.cookie
+    │◄─── REJECT (if mismatch) ───┤
+```
 
-- the VM image or config management created a fresh random cookie;
-- the cookie was copied with a trailing newline or wrong permissions, so
-  the node made its own;
-- the CLI and the node use different cookie files (`rabbitmqctl` run as
-  another user reads that user's `~/.erlang.cookie`).
+If *either* the network drops the packet *or* the **Erlang cookie** does not
+match, the joining side sees the exact same terse error: `noconnection` (or
+`nodedown`). The truth is logged on the **receiving** node (`sbx1`), which
+records:
 
-The receiving node logs the truth: `Connection attempt from node
-'rabbit@sbx3' rejected. Invalid challenge reply.`
+```text
+Connection attempt from node 'rabbit@sbx3' rejected.
+Invalid challenge reply.
+```
+
+### Why cookies drift on VMs
+
+The Erlang cookie is a plain-text shared secret stored in
+`/var/lib/rabbitmq/.erlang.cookie`, owned by `rabbitmq` with mode `400`. The
+Erlang VM reads it **once, at startup** — editing the file on disk does
+nothing until the node is restarted.
+
+Common ways a VM ends up with the wrong cookie:
+
+- **Stale VM image or first-boot race**: a golden image baked in an old
+  cookie, or RabbitMQ booted once before Ansible/Puppet wrote the shared
+  cookie and generated a random one of its own.
+- **Bad formatting or permissions**: the cookie was copied with a trailing
+  newline or group-readable permissions, causing RabbitMQ to reject or
+  regenerate it.
+- **CLI vs. server mismatch**: running `rabbitmqctl` as a different OS user
+  reads that user's `~/.erlang.cookie` instead of `/var/lib/rabbitmq/.erlang.cookie`.
+
+### Separating network problems from cookie problems
+
+Before blaming the firewall, run two quick checks:
+
+- `rabbitmq-diagnostics check_port_connectivity` verifies that the node's
+  listeners are reachable. If the network is open and `rabbitmqctl` works
+  locally on both machines, yet `join_cluster` fails with `noconnection`, a
+  cookie mismatch is the prime suspect.
+- `rabbitmq-diagnostics erlang_cookie_sources` shows the exact cookie file
+  the **CLI** is reading, its permissions, and its hash — essential when
+  `rabbitmqctl` itself cannot talk to the local node.
 
 ## Try it
 
-`sbx1` and `sbx2` already form a cluster. `sbx3` was built from the old VM
-template. Try to join it to the cluster, work out why it fails, fix it and
-finish the join.
+In your sandbox, `sbx1` and `sbx2` already form a 2-node cluster. `sbx3` was
+provisioned from an old VM template with a different cookie in memory.
+
+1. Switch to `sbx3` (or prefix commands with `@sbx3`), stop the RabbitMQ app,
+   and try `rabbitmqctl join_cluster rabbit@sbx1` to observe the failure
+   first-hand.
+2. Restart `sbx3` with `lab restart sbx3` so the Erlang VM reloads the
+   correct cookie file (in production, you would fix
+   `/var/lib/rabbitmq/.erlang.cookie` and run
+   `systemctl restart rabbitmq-server`).
+3. Once `sbx3` is back up, complete the join (`stop_app`, `reset`,
+   `join_cluster rabbit@sbx1`, `start_app`) and confirm all three nodes are
+   running in one cluster.
 
 > [!NOTE]
-> `rabbitmq-diagnostics erlang_cookie_sources` shows which cookie file the
-> **CLI** uses and whether it's readable: the first thing to run when
-> `rabbitmqctl` itself can't reach the local node.
+> `rabbitmq-diagnostics erlang_cookie_sources` tells you where the CLI gets
+> its cookie — remember that a *running* node only reloads its cookie when
+> its Erlang VM restarts.
+

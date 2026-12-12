@@ -38,18 +38,27 @@ hints:
 - "Answer: `sum(rate(rabbitmq_global_messages_received_total[1m]))`"
 ---
 
-Every node with the `rabbitmq_prometheus` plugin serves metrics on port
-**15692**, in three flavours:
+Every RabbitMQ node with the `rabbitmq_prometheus` plugin enabled serves
+Prometheus-format metrics on port **15692**. Rather than forcing a single
+trade-off between detail and cost, the plugin exposes three distinct
+endpoints:
 
-| Endpoint | What it returns | Cost |
-|---|---|---|
-| `/metrics` | **aggregated**: one series per metric per node (queue metrics summed over all queues) | small and constant, whatever the number of queues |
-| `/metrics/detailed?family=...&vhost=...` | per-object series for the families and vhosts you ask for | proportional to what you select |
-| `/metrics/per-object` | one series per queue, channel and connection, for every metric | grows with every object; can take seconds on a big cluster |
+| Endpoint | What it returns | Cardinality & cost | When to use |
+|---|---|---|---|
+| `/metrics` | **Aggregated**: one series per metric per node (queue totals summed together) | Small and constant, regardless of queue count | Default base for cluster dashboards and most alerts |
+| `/metrics/detailed?family=...&vhost=...` | **Selective per-object**: only the metric families and vhosts you ask for | Scales only with what you explicitly filter | Per-queue depth, consumers, and utilisation on key vhosts |
+| `/metrics/per-object` | **Everything per object**: every metric for every queue, channel, and connection | Explodes with object count; can stall scrapes on big clusters | Ad-hoc debugging or tiny clusters only |
 
-Aggregated is the default and the right base for dashboards and most
-alerts. Ask the detailed endpoint for the few per-queue numbers you need
-(depth, consumers) in the vhosts you care about. This lab scrapes:
+In production, you pair `/metrics` (cheap, always-on cluster coverage) with
+targeted `/metrics/detailed` scrapes for the few per-queue metrics and vhosts
+you actually alert on. This lab's VictoriaMetrics scraper is configured the
+same way:
+
+```text
+  rmq1 :15692 ──┐  /metrics (all vhosts, aggregated)
+  rmq2 :15692 ──┼─▶ VictoriaMetrics (adds node="rmq1|2|3")
+  rmq3 :15692 ──┘  /metrics/detailed (pipeline vhost only)
+```
 
 ```yaml
 - job_name: rabbitmq             # /metrics, every node
@@ -57,17 +66,47 @@ alerts. Ask the detailed endpoint for the few per-queue numbers you need
   params: {vhost: [pipeline]}    #   only the pipeline vhost
 ```
 
-The `rabbitmq_global_*` counters count messages at the protocol level:
-`received` (published into the node), `routed`, `delivered`, `acknowledged`,
-`confirmed`, `redelivered`, `unroutable_dropped`. Every node reports its
-own; the cluster total is their sum.
+## Reading the global message counters
+
+The aggregated endpoint exports a family of protocol-level counters named
+`rabbitmq_global_messages_*_total`:
+
+- `received_total`: messages published into the node by clients.
+- `routed_total`: messages that matched at least one binding and entered a queue.
+- `delivered_total` / `acknowledged_total`: messages handed to consumers and acked.
+- `confirmed_total`: publishes confirmed back to publishers using confirms.
+- `redelivered_total` / `unroutable_dropped_total`: failure and drop signals.
+
+Notice the `_total` suffix. In Prometheus and MetricsQL, `_total` marks a
+**counter** — a number that only goes up while the node is running and resets
+to zero if the node restarts. Plotting a raw counter shows a climbing
+staircase since boot, not current traffic.
+
+To turn a counter into throughput (messages per second), wrap it in
+`rate(metric[1m])`. `rate()` calculates the per-second average increase over
+the chosen lookback window (`1m`) and automatically compensates for counter
+resets when a node restarts.
+
+## Aggregating across a cluster
+
+Each RabbitMQ node only counts messages published on **its own** client
+connections, so a query for `rabbitmq_global_messages_received_total` returns
+three separate time series — one per `node` label (`rmq1`, `rmq2`, `rmq3`).
+
+To get a single cluster-wide publish rate, compute `rate()` on each node's
+counter **first**, and then wrap the result in `sum(...)` without a `by`
+clause so all nodes collapse into one number. Always keep `rate()` inside
+`sum()`: if one node restarts and its counter drops to zero, `rate()` handles
+the reset cleanly per node, whereas summing raw counters first would turn a
+restart into a bogus negative spike.
 
 ## Try it
 
-Write a query that returns **one number**: messages per second published
-into the cluster right now.
+Write a query that returns **one number**: messages per second published into
+the entire cluster right now.
 
 > [!NOTE]
-> The management plugin's UI shows rates too, from a different statistics
-> system. Prefer the Prometheus endpoint for dashboards: it doesn't depend
-> on the management plugin's stats database.
+> The management plugin's web UI displays message rates too, but it collects
+> them through a separate in-memory statistics system. Always build dashboards
+> and alerts on the Prometheus endpoints — they read core Erlang counters
+> directly and do not depend on the management stats collector.

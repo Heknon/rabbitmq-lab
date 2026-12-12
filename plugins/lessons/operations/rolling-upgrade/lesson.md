@@ -68,46 +68,75 @@ hints:
 - "When `cluster_status` shows three 3.13 nodes: `rabbitmqctl enable_feature_flag all`."
 ---
 
-A **rolling upgrade** replaces one node at a time while the others keep
-serving. RabbitMQ supports it between adjacent minor versions (3.12 →
-3.13) and from the last 3.13 to 4.x. It is not supported across several
-minors at once: 3.11 → 3.13 means going through 3.12.
+A **rolling upgrade** replaces RabbitMQ one node at a time while the
+remaining nodes keep serving clients. RabbitMQ supports rolling upgrades
+between **adjacent minor versions** (`3.12 → 3.13`) and from the latest
+`3.13.x` patch to `4.x`. You cannot skip minors in one jump: moving from
+`3.11` to `3.13` requires a complete rolling upgrade to `3.12` (including
+enabling its feature flags) first.
 
-While the cluster is mixed, the new nodes behave like the old version:
-the new version's **feature flags** stay disabled until you enable them,
-and you can only enable them once every node has the new version. In a
-mixed cluster `list_feature_flags` shows them as `unavailable`, and
-`rabbitmqctl enable_feature_flag all` fails with an error.
+### How a mixed-version cluster behaves
 
-The per-node routine is the one from the previous lesson, with the
-package upgrade in the middle:
+While an upgrade is in progress, upgraded nodes run in compatibility mode so
+they can still communicate with older peers:
 
+```text
+  Mixed cluster (upgrade in progress):
+  ┌───────────┐   ┌───────────┐   ┌───────────┐
+  │ sbx1 3.13 │◄─►│ sbx2 3.13 │◄─►│ sbx3 3.12 │
+  └───────────┘   └───────────┘   └───────────┘
+   3.13 flags: UNAVAILABLE (cluster runs at 3.12 level)
 ```
-# on each node, one at a time
-rabbitmq-diagnostics check_if_node_is_mirror_sync_critical   # (or _quorum_critical)
-rabbitmq-upgrade drain
-apt-get install rabbitmq-server=3.13.7-1                      # or yum, or a new VM image
-systemctl restart rabbitmq-server                             # if the package didn't
-rabbitmq-diagnostics check_running && rabbitmq-diagnostics check_local_alarms
-# wait for mirrors to sync, then the next node
 
-# once every node is on 3.13
+In this mixed state, `rabbitmqctl list_feature_flags` reports the new 3.13
+flags as `unavailable`, and `rabbitmqctl enable_feature_flag all` will fail.
+Only once **every** node is running 3.13 do those flags become `disabled`
+and ready to enable.
+
+### Pre-upgrade checklist
+
+Before upgrading the first node in production:
+
+- **Enable all prior feature flags**: 3.13 refuses to boot if any 3.12-era
+  stable flags are still disabled.
+- **Align Erlang versions**: upgrade Erlang to a release supported by *both*
+  the old and new RabbitMQ versions first (as its own rolling restart).
+- **Export definitions**: take a JSON snapshot of the topology as a safety
+  net.
+- **Plan node order**: each `drain` pushes queue leaders onto the remaining
+  nodes, so expect leader traffic to shift as you work through the cluster.
+
+### The per-node upgrade loop
+
+Each node follows the exact drain-and-restart routine, with the package
+upgrade in the middle:
+
+```sh
+# Repeat on one node at a time:
+rabbitmq-diagnostics check_if_node_is_mirror_sync_critical  # (or _quorum_critical)
+rabbitmq-upgrade drain
+apt-get install rabbitmq-server=3.13.7-1                    # or yum / new VM image
+systemctl restart rabbitmq-server                           # clears maintenance mode
+rabbitmq-diagnostics check_running && rabbitmq-diagnostics check_local_alarms
+# Wait for mirrors / quorum replicas to catch up before the next node
+
+# Finally, once EVERY node is on 3.13 and healthy:
 rabbitmqctl enable_feature_flag all
 ```
 
-Before you start on a production cluster:
-
-- **Every flag from the old version must be enabled.** 3.13 refuses to
-  boot a node whose cluster still has 3.12-era flags disabled.
-- **Erlang has to suit both versions.** Upgrade Erlang to a release both
-  the old and the new RabbitMQ support, as its own rolling step, first.
-- **Take a definitions export.** It's your rollback for the topology.
-- **Upgrade the node with the fewest queue leaders last** or drain them
-  all first; every drain moves leaders onto nodes you still have to
-  upgrade.
-
 ## Try it
 
-This cluster is halfway through: sbx1 and sbx2 run 3.13, sbx3 still runs
-3.12. Finish the upgrade without taking the cluster down, and leave it
-running at full 3.13 level.
+Your sandbox cluster is two-thirds upgraded: **`sbx1`** and **`sbx2`**
+already run 3.13, while **`sbx3`** is still on 3.12.
+
+1. Inspect the cluster's current versions and flags first
+   (`rabbitmqctl cluster_status` and
+   `rabbitmqctl list_feature_flags name state stability`).
+2. On **`sbx3`**, run `rabbitmq-diagnostics check_if_node_is_mirror_sync_critical`
+   and then `rabbitmq-upgrade drain`.
+3. Upgrade `sbx3` with `lab upgrade sbx3 rabbitmq:3.13-management` (this
+   replaces its binaries while preserving its data directory, just like an
+   OS package upgrade) and wait for it to rejoin.
+4. Once `cluster_status` shows all three nodes running 3.13, enable the new
+   stable flags with `rabbitmqctl enable_feature_flag all`.
+

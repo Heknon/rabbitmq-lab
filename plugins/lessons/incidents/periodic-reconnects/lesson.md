@@ -71,12 +71,36 @@ sources:
 **#billing, 16:40**: *"workers log 'channel closed' every few minutes, and some
 invoices are sent twice."*
 
+Customers are receiving duplicate invoices, and the billing team suspects a
+flaky network link or a bug in the publisher sending orders twice. Every time
+a worker reconnects, the cluster looks mostly healthy again—until the next
+closure a few minutes later. To stop the duplicates for good, you need to
+know which side is terminating the channel and why.
+
+## How to investigate
+
+Separate network or client crashes from intentional broker closures:
+
+- **Who closed the channel, and what reason did they log?** Inspect the
+  RabbitMQ node logs in the console with `rabbitmq-diagnostics log_tail -N 50`
+  on each node. When the broker closes a channel, it logs the exact AMQP
+  error code and cause.
+- **Are whole TCP connections dropping, or only channels?** Compare
+  connection churn against channel churn in **Grafana** and the
+  **Management UI** (**Connections** and **Channels** tabs) to rule out
+  network blips or missed heartbeats.
+- **How does a closed channel turn into duplicate invoices?** Check billing's
+  processing speed, redelivery rate, and unacknowledged message behavior in
+  **Grafana** and **Explore** (MetricsQL) around each closure.
+
 ## Your job
 
-1. Press **Start incident**. The incident runs for 15 minutes.
-2. Find **when** it started, **who** closes the channels, and **why** that
-   duplicates invoices.
-3. Prove it with a query.
+1. Press **Start incident**. Observe the clean baseline for a few minutes,
+   then watch for the periodic channel closures to begin. The incident runs
+   for 15 minutes.
+2. Find **when** the closures started, **who** is closing billing's channels,
+   and **why** that causes invoices to be sent twice.
+3. Prove the duplicate impact with a MetricsQL query in **Explore**.
 
 > [!TIP]
 > The node logs are in the console: `rabbitmq-diagnostics log_tail -N 50`

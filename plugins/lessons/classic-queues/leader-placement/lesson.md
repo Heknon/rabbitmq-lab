@@ -49,28 +49,61 @@ sources:
 - "cmd:rabbitmq-queues rebalance"
 ---
 
-Every operation on a mirrored queue goes through its **leader**: mirrors
-only receive copies. So the node that leads most queues does most of the
-work, and the others mostly hold spare copies.
+Mirrors do **not** share active workload. Every publish, consumer delivery, and
+acknowledgement for a mirrored classic queue passes through its **leader**;
+mirrors only receive replicated copies. If one node holds most of your queue
+leaders, that node burns CPU and network bandwidth while the other nodes sit
+underutilised holding standby copies.
 
-Where does a leader start? A classic queue is placed when it's declared,
-by `queue_leader_locator` (`client-local` by default: the node the declaring
-client is connected to). An app that declares all its queues at startup
-through one node, or behind a load balancer that favours one node, puts
-**every** leader there. After a failover, leaders also stay wherever they
-were promoted.
+### How leaders end up skewed
 
-| Setting | Values | Effect |
+Two everyday patterns concentrate leaders onto a single node:
+
+1. **Declaration-time placement (`queue_leader_locator`).** By default, classic
+   queues use `client-local`: a newly declared queue's leader is placed on
+   whichever node the declaring client is connected to. If a service declares
+   all its queues at startup over one connection (or through a sticky load
+   balancer), **every** leader lands on that single node. Switching to
+   `balanced` places each new queue on the node currently leading the fewest
+   queues.
+2. **Post-failover drift.** Remember that leadership is sticky: when a node
+   crashes or restarts for patching, its leaders fail over to surviving nodes
+   and stay there when the node returns. Over a few rolling restarts, leaders
+   quietly pile up on whichever node restarted last.
+
+```text
+  Skewed (all declared on rmq1)    Balanced (after rebalance)
+  =============================    ==========================
+  rmq1: [L1 L2 L3 L4 L5 L6]        rmq1: [L1 L2]  + mirrors
+  rmq2: [  mirrors only   ]        rmq2: [L3 L4]  + mirrors
+  rmq3: [  mirrors only   ]        rmq3: [L5 L6]  + mirrors
+```
+
+### Controlling and rebalancing leaders
+
+| Mechanism | Values / Command | Effect |
 |---|---|---|
-| `queue_leader_locator` (rabbitmq.conf), `x-queue-leader-locator`, policy `queue-leader-locator` | `client-local`, `balanced` | where new queues' leaders go |
-| `rabbitmq-queues rebalance classic` | | moves existing leaders of mirrored classic queues |
+| `queue_leader_locator` (`rabbitmq.conf`), `x-queue-leader-locator` arg, or `queue-leader-locator` policy | `client-local` (default), `balanced` | Chooses where **new** queues' leaders are placed |
+| `rabbitmq-queues rebalance classic` | `--vhost-pattern "<regex>"` | Moves **existing** mirrored classic queue leaders online without downtime |
+
+Under the hood, `rabbitmq-queues rebalance classic` promotes a synchronised
+mirror on a less-loaded node to become the new leader. **Always scope it with
+`--vhost-pattern`** when working on a shared cluster: without that flag,
+RabbitMQ rebalances queues in *every* vhost on the cluster.
 
 ## Try it
 
-All six `orders.*` queues in your vhost lead on **rmq1**. Spread them so no
-node leads more than half, keeping a synchronised mirror for each.
+All six `orders.*` queues in your vhost currently have their leader on
+**`rmq1`** (each mirrored with `exactly 2` and `automatic` sync).
+
+1. Inspect the current leader placement:
+   `rabbitmqctl list_queues -p $VHOST name pid slave_pids`
+2. Rebalance **only your vhost** so no node leads more than half of the
+   `orders.*` queues, while keeping a synchronised mirror for every queue.
+3. Re-run `list_queues` to confirm the leaders are spread across the cluster.
 
 > [!TIP]
-> Spreading leaders spreads load only if clients reach the leader cheaply:
-> a consumer on rmq1 for a queue led by rmq3 sends every message across the
-> cluster link. At high rates, connect consumers to their queue's node.
+> Spreading leaders balances broker CPU, but keep **client locality** in mind:
+> a consumer connected to `rmq1` reading from a queue led by `rmq3` sends every
+> message across the internal cluster link. For very high-throughput queues,
+> connect clients directly to the queue's leader node when possible.

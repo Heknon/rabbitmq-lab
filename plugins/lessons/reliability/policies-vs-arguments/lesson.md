@@ -58,45 +58,83 @@ hints:
 - "Then fix `orders.legacy`: `rabbitmqctl delete_queue -p $VHOST orders.legacy` and `rabbitmqadmin -V $VHOST declare queue name=orders.legacy durable=true`."
 ---
 
-Queue arguments (`x-dead-letter-exchange`, `x-max-length`, `x-message-ttl`)
-are fixed when the queue is declared. To change one you delete the queue and
-declare it again, and every client that declares it must agree, or it gets
-`PRECONDITION_FAILED - inequivalent arg`. A **policy** sets the same things
-from the outside, for every queue whose name matches a pattern, and you can
-change it at any time without touching a client:
+Hardcoding `x-dead-letter-exchange`, `x-max-length`, or `x-message-ttl` in
+queue arguments works fine on day one, then hurts on day two. Queue arguments
+are **immutable** once the queue exists. If you later need to raise a length
+limit during a traffic spike or point a queue at a new dead-letter exchange,
+you have to delete and recreate the queue—and update every single publisher
+and consumer that declares it. Any client still declaring the old arguments
+crashes immediately with `PRECONDITION_FAILED - inequivalent arg`.
+
+A **policy** moves those operational settings out of application code and onto
+the broker. A policy matches queues (or exchanges) by a regular expression on
+their name and applies a JSON map of settings dynamically. You can add,
+update, or remove a policy at any time without deleting queues or redeploying
+clients:
 
 ```bash
 rabbitmqctl set_policy -p prod --priority 10 --apply-to queues \
-  orders-limits "^orders\." '{"dead-letter-exchange":"orders.dlx","max-length":50000}'
+  orders-limits "^orders\." \
+  '{"dead-letter-exchange":"orders.dlx","max-length":50000}'
 ```
 
-Rules worth knowing before you rely on them:
+Notice that policy keys drop the `x-` prefix: `dead-letter-exchange`,
+`max-length`, `message-ttl`, `overflow`, `expires` (and on 3.x, `ha-mode`).
 
-- **One policy per queue.** If several match, the highest `priority` wins
-  and the others are ignored entirely; their keys don't merge.
-- **Arguments beat policies** for the same setting. A queue declared with
-  `x-max-length: 100` keeps 100 whatever the policy says, and the management
-  UI still shows the policy as applied.
-- Policy keys drop the `x-` prefix: `dead-letter-exchange`, `max-length`,
-  `message-ttl`, `overflow`, `expires`, and on 3.x `ha-mode`.
-- Operators can also set **operator policies**, which cap a few limits
-  (`max-length`, `message-ttl`, `expires`) on top of the user policy: the
-  stricter value wins.
+## Precedence rules that trip people up
+
+Policies are simple to set, but two precedence rules regularly surprise teams
+in production:
+
+```text
+Matching policies: [old-limits (p=5)] [orders-limits (p=10)]
+                                              │
+                                     highest priority wins
+                                              ▼
+Queue args (immutable) ──override──▶ Effective settings
+```
+
+- **Exactly one policy applies to a queue.** Policies do *not* merge. If two
+  policies match a queue's name, the one with the higher `priority` wins
+  completely and every key from the lower-priority policy is ignored.
+- **Queue arguments beat policies** for the same setting. If a queue was
+  declared with `x-max-length: 100`, that argument stays in effect even when a
+  policy sets `max-length: 50000`—and confusingly, the management UI still
+  lists the policy as applied to the queue. The only way to clear a queue
+  argument is to delete and redeclare the queue without it.
+- **Operator policies** are a separate layer reserved for cluster
+  administrators to enforce safety ceilings (`max-length`, `message-ttl`,
+  `expires`). When both a user policy and an operator policy set a limit, the
+  stricter (smaller) value wins.
+
+> [!WARNING]
+> Because policies do not merge, adding a new higher-priority policy for a
+> queue must include *all* the keys you want on that queue—not just the one
+> key you are changing.
 
 ## Try it
 
-Your vhost has three `orders.*` queues and an `audit` queue. An old policy,
-`old-limits` (priority 5), sets only a length limit, and `orders.legacy` was
-declared long ago with its own `x-max-length: 100`.
+Your vhost contains three `orders.*` queues (`orders.billing`,
+`orders.shipping`, `orders.legacy`) and an unrelated `audit` queue. An older
+policy `old-limits` (priority 5) currently sets only `max-length: 1000`, and
+`orders.legacy` was declared long ago with its own `x-max-length: 100`
+argument.
 
-1. Add a policy `orders-limits` that gives every `orders.*` queue the
-   dead-letter exchange `orders.dlx`, a length limit and
-   `overflow: reject-publish`, and that actually wins over `old-limits`.
-2. Get rid of `orders.legacy`'s argument, so the policy governs it.
+1. Inspect the current state with `rabbitmqctl list_policies -p $VHOST` and
+   `rabbitmqctl list_queues -p $VHOST name policy arguments`.
+2. Create a policy named `orders-limits` (applied to `queues`) matching only
+   `orders.*` queues—not `audit`—with a priority higher than 5. Configure it
+   with `dead-letter-exchange: "orders.dlx"`, `overflow: "reject-publish"`,
+   and a `max-length` of at least 1.
+3. Remove `orders.legacy`'s hardcoded `x-max-length` argument by deleting the
+   queue and redeclaring it as a durable queue with no arguments so the policy
+   takes over.
 
-**Check** reads every queue's effective policy and arguments.
+**Check** inspects the policy, each queue's effective policy definition, and
+`orders.legacy`'s arguments.
 
 > [!TIP]
-> In production, give policies a priority scheme your team agrees on (for
-> example 0 for defaults, 10 for per-application, 100 for emergency
-> overrides), and keep them in a definitions file under version control.
+> In production, agree on a team-wide priority convention (for example: `0`
+> for cluster defaults, `10` for per-application policies, `100` for temporary
+> incident overrides) and keep policies under version control in a definitions
+> file.
