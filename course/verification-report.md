@@ -119,7 +119,7 @@ Each drill was applied directly by `scripts/test_incidents.py`: reset, 40 orders
 | operations/memory-alarm | rejected | 40 → 14.3 → 24.3 msg/s |
 | operations/disk-alarm | rejected | 40 → 14.1 → 24.1 msg/s |
 | observing/scrape-cost | ratio: lots | scrape time 29.7× and 23.9× with many queues |
-| scale/credit-flow | rejected | PerfTest at about 30,000 msg/s pushed the pipeline below its limit |
+| scale/credit-flow | rejected | 4 publishers asking for 100,000 msg/s into one queue: about 30,000 msg/s accepted (credit flow throttles them) |
 | scale/message-size | ratio: fifth | 100 KB vs 1 KB messages: 0.19× to 0.23× messages/s in three runs (bands moved off 0.2) |
 | scale/backlog-headroom | held | 0.52 → 0.65 → 0.75 |
 
